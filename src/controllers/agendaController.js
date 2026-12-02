@@ -62,20 +62,8 @@ exports.list = async (req, res) => {
 exports.create = async (req, res) => {
   try {
     checkId(req.params.id);
-    const { firstDay, lastDay, reason } = req.body;
-    if (!['rental', 'maintenance', 'personal'].includes(reason)) {
-      throw agenda.agendaError(400, 'Escolha um motivo de ocupação.');
-    }
-    const entry = await agenda.withAreaLock(req.params.id, req.user._id, async (area, session) => {
-      const range = agenda.calendarRange(firstDay, lastDay, area.timeZone);
-      if (await agenda.hasConflict(area, range, session)) {
-        throw agenda.agendaError(409, 'Já existe uma ocupação ou reserva neste período.');
-      }
-      const [created] = await Occupancy.create([{
-        area: area._id, ...range, firstDay, lastDay, reason, createdBy: req.user._id
-      }], { session });
-      return created;
-    });
+    const entry = await agenda.withAreaLock(req.params.id, req.user._id, (area, session) =>
+      agenda.occupy(area, req.user._id, req.body, session));
     res.status(201).json({ success: true, data: entry });
   } catch (error) {
     sendError(res, error);
@@ -86,14 +74,8 @@ exports.release = async (req, res) => {
   try {
     checkId(req.params.id);
     checkId(req.params.entryId);
-    await agenda.withAreaLock(req.params.id, req.user._id, async (area, session) => {
-      const entry = await Occupancy.findOneAndUpdate(
-        { _id: req.params.entryId, area: area._id, releasedAt: null },
-        { releasedAt: new Date(), releasedBy: req.user._id },
-        { session }
-      );
-      if (!entry) throw agenda.agendaError(404, 'Ocupação ativa não encontrada.');
-    });
+    await agenda.withAreaLock(req.params.id, req.user._id, (area, session) =>
+      agenda.release(area, req.user._id, req.params.entryId, session));
     res.json({ success: true });
   } catch (error) {
     sendError(res, error);

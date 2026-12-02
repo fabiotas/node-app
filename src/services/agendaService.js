@@ -73,19 +73,52 @@ async function hasConflict(area, range, session) {
   });
 }
 
-async function withAreaLock(areaId, ownerId, operation, { allowAdmin = false } = {}) {
+async function lockArea(areaId, ownerId, session, { allowAdmin = false } = {}) {
+  // This write serializes conflict checks and agenda writes across both collections.
+  const area = await Area.findOneAndUpdate(
+    { _id: areaId, ...(!allowAdmin && { owner: ownerId }) },
+    { $inc: { agendaVersion: 1 } },
+    { new: true, session, timestamps: false }
+  );
+  if (!area) throw agendaError(404, 'Área não encontrada.');
+  return area;
+}
+
+async function withAreaLock(areaId, ownerId, operation, options) {
   return mongoose.connection.transaction(async session => {
-    // Acquiring the same write lock serializes checks and writes across both tables.
-    const area = await Area.findOneAndUpdate(
-      { _id: areaId, ...(!allowAdmin && { owner: ownerId }) },
-      { $inc: { agendaVersion: 1 } },
-      { new: true, session, timestamps: false }
-    );
-    if (!area) throw agendaError(404, 'Área não encontrada.');
+    const area = await lockArea(areaId, ownerId, session, options);
     return operation(area, session);
   });
 }
 
+function validateReason(reason) {
+  if (!['rental', 'maintenance', 'personal'].includes(reason)) {
+    throw agendaError(400, 'Escolha um motivo de ocupação.');
+  }
+}
+
+async function occupy(area, owner, { firstDay, lastDay, reason }, session) {
+  validateReason(reason);
+  const range = calendarRange(firstDay, lastDay, area.timeZone);
+  if (await hasConflict(area, range, session)) {
+    throw agendaError(409, 'Já existe uma ocupação ou reserva neste período.');
+  }
+  const [entry] = await Occupancy.create([{
+    area: area._id, ...range, firstDay, lastDay, reason, createdBy: owner
+  }], { session });
+  return entry;
+}
+
+async function release(area, owner, entryId, session, version) {
+  const entry = await Occupancy.findOneAndUpdate(
+    { _id: entryId, area: area._id, releasedAt: null, ...(version && { updatedAt: version }) },
+    { releasedAt: new Date(), releasedBy: owner },
+    { session }
+  );
+  if (!entry) throw agendaError(404, 'Ocupação ativa não encontrada ou alterada.');
+}
+
 module.exports = {
-  ACTIVE_STATUSES, agendaError, calendarRange, bookingRange, hasConflict, withAreaLock
+  ACTIVE_STATUSES, agendaError, calendarRange, bookingRange, hasConflict, lockArea, withAreaLock,
+  validateReason, occupy, release
 };
