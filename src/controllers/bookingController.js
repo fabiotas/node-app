@@ -345,7 +345,7 @@ exports.updateBookingStatus = async (req, res) => {
 
     const { status } = req.body;
 
-    const booking = await Booking.findById(req.params.id)
+    let booking = await Booking.findById(req.params.id)
       .populate('area', 'owner');
     
     if (!booking) {
@@ -381,8 +381,17 @@ exports.updateBookingStatus = async (req, res) => {
       });
     }
 
-    booking.status = status;
-    await booking.save();
+    const updated = await Booking.findOneAndUpdate(
+      { _id: booking._id, status: booking.status },
+      { $set: { status: status } },
+      { new: true }
+    );
+    if (!updated) {
+      return res.status(409).json({
+        success: false, message: 'A reserva mudou. Consulte o estado atual antes de tentar novamente.'
+      });
+    }
+    booking = updated;
 
     await booking.populate('area', 'name address pricePerDay');
     await populateGuest(booking);
@@ -406,7 +415,7 @@ exports.updateBookingStatus = async (req, res) => {
 // @access  Private (hospede)
 exports.cancelBooking = async (req, res) => {
   try {
-    const booking = await Booking.findById(req.params.id);
+    let booking = await Booking.findById(req.params.id);
     
     if (!booking) {
       return res.status(404).json({
@@ -431,8 +440,17 @@ exports.cancelBooking = async (req, res) => {
       });
     }
 
-    booking.status = 'cancelled';
-    await booking.save();
+    const updated = await Booking.findOneAndUpdate(
+      { _id: booking._id, status: booking.status },
+      { $set: { status: 'cancelled' } },
+      { new: true }
+    );
+    if (!updated) {
+      return res.status(409).json({
+        success: false, message: 'A reserva mudou. Consulte o estado atual antes de tentar novamente.'
+      });
+    }
+    booking = updated;
 
     await booking.populate('area', 'name address pricePerDay');
     await populateGuest(booking);
