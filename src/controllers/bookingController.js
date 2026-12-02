@@ -1,3 +1,4 @@
+const agenda = require('../services/agendaService');
 const Booking = require('../models/Booking');
 const Area = require('../models/Area');
 const Guest = require('../models/Guest');
@@ -503,145 +504,145 @@ exports.createExternalBooking = async (req, res) => {
       });
     }
 
-    // Verificar conflitos de datas (opcional para reservas externas, mas recomendado)
-    const hasConflict = await Booking.hasConflict(areaId, checkInDate, checkOutDate);
-    if (hasConflict) {
-      return res.status(400).json({
-        success: false,
-        message: 'Esta area ja esta reservada para as datas selecionadas'
-      });
-    }
+    const booking = await agenda.withAreaLock(areaId, req.user._id, async (area, session) => {
+      if (guests > area.maxGuests) throw agenda.agendaError(400, 'Quantidade de hóspedes acima do limite da área.');
+      const range = agenda.bookingRange(checkInDate, checkOutDate, area.timeZone);
+      if (await agenda.hasConflict(area, range, session)) {
+        throw agenda.agendaError(409, 'Já existe uma ocupação ou reserva neste período.');
+      }
+      // Criar ou buscar pré-usuário (Guest)
+      let guestDoc;
 
-    // Criar ou buscar pré-usuário (Guest)
-    let guestDoc;
-    
-    // Normalizar CPF (remover caracteres não numéricos)
-    const normalizedCpf = guest.cpf ? guest.cpf.replace(/\D/g, '') : null;
-    
-    // Tentar encontrar guest existente por CPF ou celular
-    if (normalizedCpf) {
-      guestDoc = await Guest.findOne({ cpf: normalizedCpf });
-    }
-    
-    if (!guestDoc) {
-      // Buscar por celular se não encontrou por CPF
-      guestDoc = await Guest.findOne({ phone: guest.phone });
-    }
+      // Normalizar CPF (remover caracteres não numéricos)
+      const normalizedCpf = guest.cpf ? guest.cpf.replace(/\D/g, '') : null;
 
-    if (!guestDoc) {
-      // Criar novo guest
-      guestDoc = await Guest.create({
-        name: guest.name,
-        phone: guest.phone,
-        cpf: normalizedCpf || undefined,
-        birthDate: guest.birthDate ? new Date(guest.birthDate) : undefined
-      });
-    } else {
-      // Atualizar informações do guest existente se necessário
-      let updated = false;
-      if (guest.name && guestDoc.name !== guest.name) {
-        guestDoc.name = guest.name;
-        updated = true;
+      // Tentar encontrar guest existente por CPF ou celular
+      if (normalizedCpf) {
+        guestDoc = await Guest.findOne({ cpf: normalizedCpf }).session(session);
       }
-      if (guest.phone && guestDoc.phone !== guest.phone) {
-        guestDoc.phone = guest.phone;
-        updated = true;
-      }
-      if (normalizedCpf && !guestDoc.cpf) {
-        guestDoc.cpf = normalizedCpf;
-        updated = true;
-      }
-      if (guest.birthDate && !guestDoc.birthDate) {
-        guestDoc.birthDate = new Date(guest.birthDate);
-        updated = true;
-      }
-      if (updated) {
-        await guestDoc.save();
-      }
-    }
 
-    // Calcular preço total se não fornecido
-    let calculatedTotalPrice = totalPrice;
-    
-    if (!calculatedTotalPrice) {
-      // Função para obter o preço de uma data específica (mesma lógica do createBooking)
-      const getPriceForDate = (date) => {
-        const dateStr = date.toISOString().split('T')[0];
-        const dayOfWeek = date.getDay();
-        const monthDay = `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-        
-        const activeSpecialPrices = (area.specialPrices || []).filter(sp => sp.active !== false);
-        
-        // 1. Verificar pacotes
-        const packagePrice = activeSpecialPrices.find(sp => 
-          sp.type === 'date_range' && 
-          sp.isPackage === true &&
-          dateStr >= sp.startDate && 
-          dateStr <= sp.endDate
-        );
-        if (packagePrice) {
-          const packageStart = new Date(packagePrice.startDate);
-          const packageEnd = new Date(packagePrice.endDate);
-          const packageDays = Math.ceil((packageEnd - packageStart) / (1000 * 60 * 60 * 24)) + 1;
-          return packagePrice.price / packageDays;
+      if (!guestDoc) {
+        // Buscar por celular se não encontrou por CPF
+        guestDoc = await Guest.findOne({ phone: guest.phone }).session(session);
+      }
+
+      if (!guestDoc) {
+        // Criar novo guest
+        [guestDoc] = await Guest.create([{
+          name: guest.name,
+          phone: guest.phone,
+          cpf: normalizedCpf || undefined,
+          birthDate: guest.birthDate ? new Date(guest.birthDate) : undefined
+        }], { session });
+      } else {
+        // Atualizar informações do guest existente se necessário
+        let updated = false;
+        if (guest.name && guestDoc.name !== guest.name) {
+          guestDoc.name = guest.name;
+          updated = true;
         }
-        
-        // 2. Verificar períodos especiais
-        const dateRangePrice = activeSpecialPrices.find(sp => 
-          sp.type === 'date_range' && 
-          sp.isPackage !== true &&
-          dateStr >= sp.startDate && 
-          dateStr <= sp.endDate
-        );
-        if (dateRangePrice) {
-          return dateRangePrice.price;
+        if (guest.phone && guestDoc.phone !== guest.phone) {
+          guestDoc.phone = guest.phone;
+          updated = true;
         }
-        
-        // 3. Verificar feriados
-        const holidayPrice = activeSpecialPrices.find(sp => 
-          sp.type === 'holiday' && 
-          sp.holidayDate === monthDay
-        );
-        if (holidayPrice) {
-          return holidayPrice.price;
+        if (normalizedCpf && !guestDoc.cpf) {
+          guestDoc.cpf = normalizedCpf;
+          updated = true;
         }
-        
-        // 4. Verificar dias da semana
-        const dayOfWeekPrice = activeSpecialPrices.find(sp => 
-          sp.type === 'day_of_week' && 
-          sp.daysOfWeek && 
-          sp.daysOfWeek.includes(dayOfWeek)
-        );
-        if (dayOfWeekPrice) {
-          return dayOfWeekPrice.price;
+        if (guest.birthDate && !guestDoc.birthDate) {
+          guestDoc.birthDate = new Date(guest.birthDate);
+          updated = true;
         }
-        
-        // 5. Preço padrão
-        return area.pricePerDay;
-      };
-      
-      // Calcular preço total dia a dia
-      calculatedTotalPrice = 0;
-      const currentDate = new Date(checkInDate);
-      
-      while (currentDate < checkOutDate) {
-        calculatedTotalPrice += getPriceForDate(new Date(currentDate));
-        currentDate.setDate(currentDate.getDate() + 1);
+        if (updated) {
+          await guestDoc.save({ session });
+        }
       }
-    }
 
-    // Criar reserva com guest
-    const booking = await Booking.create({
-      area: areaId,
-      guest: guestDoc._id,
-      guestModel: 'Guest',
-      checkIn: checkInDate,
-      checkOut: checkOutDate,
-      totalPrice: calculatedTotalPrice,
-      guests,
-      status: status || 'confirmed' // Reservas externas geralmente vêm confirmadas
-    });
+      // Calcular preço total se não fornecido
+      let calculatedTotalPrice = totalPrice;
 
+      if (!calculatedTotalPrice) {
+        // Função para obter o preço de uma data específica (mesma lógica do createBooking)
+        const getPriceForDate = (date) => {
+          const dateStr = date.toISOString().split('T')[0];
+          const dayOfWeek = date.getDay();
+          const monthDay = `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+          const activeSpecialPrices = (area.specialPrices || []).filter(sp => sp.active !== false);
+
+          // 1. Verificar pacotes
+          const packagePrice = activeSpecialPrices.find(sp =>
+            sp.type === 'date_range' &&
+            sp.isPackage === true &&
+            dateStr >= sp.startDate &&
+            dateStr <= sp.endDate
+          );
+          if (packagePrice) {
+            const packageStart = new Date(packagePrice.startDate);
+            const packageEnd = new Date(packagePrice.endDate);
+            const packageDays = Math.ceil((packageEnd - packageStart) / (1000 * 60 * 60 * 24)) + 1;
+            return packagePrice.price / packageDays;
+          }
+
+          // 2. Verificar períodos especiais
+          const dateRangePrice = activeSpecialPrices.find(sp =>
+            sp.type === 'date_range' &&
+            sp.isPackage !== true &&
+            dateStr >= sp.startDate &&
+            dateStr <= sp.endDate
+          );
+          if (dateRangePrice) {
+            return dateRangePrice.price;
+          }
+
+          // 3. Verificar feriados
+          const holidayPrice = activeSpecialPrices.find(sp =>
+            sp.type === 'holiday' &&
+            sp.holidayDate === monthDay
+          );
+          if (holidayPrice) {
+            return holidayPrice.price;
+          }
+
+          // 4. Verificar dias da semana
+          const dayOfWeekPrice = activeSpecialPrices.find(sp =>
+            sp.type === 'day_of_week' &&
+            sp.daysOfWeek &&
+            sp.daysOfWeek.includes(dayOfWeek)
+          );
+          if (dayOfWeekPrice) {
+            return dayOfWeekPrice.price;
+          }
+
+          // 5. Preço padrão
+          return area.pricePerDay;
+        };
+
+        // Calcular preço total dia a dia
+        calculatedTotalPrice = 0;
+        const currentDate = new Date(checkInDate);
+
+        while (currentDate < checkOutDate) {
+          calculatedTotalPrice += getPriceForDate(new Date(currentDate));
+          currentDate.setDate(currentDate.getDate() + 1);
+        }
+      }
+
+      // Criar reserva com guest
+      const [created] = await Booking.create([{
+        area: areaId,
+        guest: guestDoc._id,
+        guestModel: 'Guest',
+        checkIn: checkInDate,
+        checkOut: checkOutDate,
+        totalPrice: calculatedTotalPrice,
+        guests,
+        status: status || 'confirmed' // Reservas externas geralmente vêm confirmadas
+      }], { session });
+      return created;
+    }, { allowAdmin: req.user.role === 'admin' });
+
+    booking.$session(null);
     // Popular dados para resposta
     await booking.populate('area', 'name address pricePerDay');
     await populateGuest(booking);
@@ -652,6 +653,7 @@ exports.createExternalBooking = async (req, res) => {
       data: booking
     });
   } catch (error) {
+    if (error.status) return res.status(error.status).json({ success: false, message: error.message });
     res.status(500).json({
       success: false,
       message: 'Erro ao criar reserva externa',

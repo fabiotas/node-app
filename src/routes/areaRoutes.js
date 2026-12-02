@@ -1,10 +1,11 @@
 const express = require('express');
 const router = express.Router();
+const agendaController = require('../controllers/agendaController');
 const areaController = require('../controllers/areaController');
 const { protect } = require('../middlewares/auth');
-const { 
-  createAreaValidation, 
-  updateAreaValidation 
+const {
+  createAreaValidation,
+  updateAreaValidation
 } = require('../middlewares/validators');
 
 // Rotas publicas
@@ -21,7 +22,11 @@ router.delete('/:areaId/special-prices/:priceId', protect, areaController.delete
 
 // Rotas publicas com parametro
 router.get('/:id', areaController.getAreaById);
-router.get('/:id/availability', areaController.checkAvailability);
+router.get('/:id/availability', agendaController.availability);
+router.get('/:id/owner-availability', protect, agendaController.ownerAvailability);
+router.get('/:id/occupancies', protect, agendaController.list);
+router.post('/:id/occupancies', protect, agendaController.create);
+router.patch('/:id/occupancies/:entryId/release', protect, agendaController.release);
 
 // Rotas protegidas de criacao/edicao/exclusao
 router.post('/', protect, createAreaValidation, areaController.createArea);
