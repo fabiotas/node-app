@@ -107,6 +107,7 @@ app.use((req, res, next) => {
 // Aplicar CORS antes de qualquer outra coisa
 app.use(cors(corsOptions));
 
+app.use('/internal/waha/webhook', require('./routes/wahaWebhook'));
 app.use(express.json());
 
 // Arquivos de upload (imagens na VPS) - rota pública para leitura
