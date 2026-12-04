@@ -2,7 +2,7 @@ name: Pilot checks
 
 on:
   pull_request:
-    branches: [codex/whatsapp-pilot]
+    branches: [main, codex/whatsapp-pilot]
   workflow_call:
 
 permissions:
