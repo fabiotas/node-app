@@ -1,5 +1,7 @@
 const Area = require('../models/Area');
 const Booking = require('../models/Booking');
+const Occupancy = require('../models/Occupancy');
+const agenda = require('../services/agendaService');
 const { validationResult } = require('express-validator');
 const { validateSpecialPrice } = require('../middlewares/validators');
 
@@ -410,26 +412,25 @@ exports.deleteArea = async (req, res) => {
       });
     }
 
-    // Verifica se existem reservas pendentes ou confirmadas
-    const activeBookings = await Booking.countDocuments({
-      area: area._id,
-      status: { $in: ['pending', 'confirmed'] }
-    });
-
-    if (activeBookings > 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Nao e possivel deletar uma area com reservas ativas'
-      });
-    }
-
-    await Area.findByIdAndDelete(req.params.id);
+    await agenda.withAreaLock(area._id, req.user._id, async (lockedArea, session) => {
+      const activeBooking = await Booking.exists({
+        area: lockedArea._id, status: { $in: agenda.ACTIVE_STATUSES }
+      }).session(session);
+      const activeOccupancy = await Occupancy.exists({
+        area: lockedArea._id, releasedAt: null
+      }).session(session);
+      if (activeBooking || activeOccupancy) {
+        throw agenda.agendaError(409, 'Nao e possivel deletar uma area com reservas ou ocupacoes ativas');
+      }
+      await Area.deleteOne({ _id: lockedArea._id }, { session });
+    }, { allowAdmin: req.user.role === 'admin' });
 
     res.json({
       success: true,
       message: 'Area deletada com sucesso'
     });
   } catch (error) {
+    if (error.status) return res.status(error.status).json({ success: false, message: error.message });
     if (error.kind === 'ObjectId') {
       return res.status(400).json({
         success: false,
@@ -439,51 +440,6 @@ exports.deleteArea = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Erro ao deletar area',
-      error: error.message
-    });
-  }
-};
-
-// @desc    Verificar disponibilidade de uma area
-// @route   GET /api/areas/:id/availability
-// @access  Public
-exports.checkAvailability = async (req, res) => {
-  try {
-    const { checkIn, checkOut } = req.query;
-
-    if (!checkIn || !checkOut) {
-      return res.status(400).json({
-        success: false,
-        message: 'Datas de check-in e check-out sao obrigatorias'
-      });
-    }
-
-    const area = await Area.findById(req.params.id);
-    
-    if (!area) {
-      return res.status(404).json({
-        success: false,
-        message: 'Area nao encontrada'
-      });
-    }
-
-    const hasConflict = await Booking.hasConflict(
-      req.params.id,
-      new Date(checkIn),
-      new Date(checkOut)
-    );
-
-    res.json({
-      success: true,
-      data: {
-        available: !hasConflict,
-        area: area._id
-      }
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Erro ao verificar disponibilidade',
       error: error.message
     });
   }

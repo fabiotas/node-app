@@ -1,5 +1,5 @@
 # Configurações do Supabase (opcional se usar upload na VPS)
-SUPABASE_JWT_SECRET=seu-jwt-secret-aqui
+SUPABASE_JWT_SECRET=
 
 # Armazenamento de imagens na VPS
 # Pasta onde as imagens serão salvas (path absoluto na VPS ou relativo ao projeto)
@@ -12,14 +12,15 @@ UPLOAD_MAX_FILE_SIZE_MB=5
 # MongoDB local (rodando no docker-compose)
 MONGO_DB_NAME=node-user-api
 MONGO_ROOT_USERNAME=app_admin
-MONGO_ROOT_PASSWORD=troque-esta-senha
-MONGODB_URI=mongodb://app_admin:troque-esta-senha@mongo:27017/node-user-api?authSource=admin
+MONGO_ROOT_PASSWORD=
+MONGO_EXPRESS_PASSWORD=
+MONGODB_URI=
 
 # Configurações do Admin Inicial
 # O sistema criará automaticamente um usuário admin na primeira inicialização
 # se essas variáveis estiverem configuradas e não existir nenhum admin
 ADMIN_EMAIL=admin@example.com
-ADMIN_PASSWORD=senha_segura_aqui
+ADMIN_PASSWORD=
 ADMIN_NAME=Administrador
 
 # Configurações do SendGrid
@@ -37,7 +38,7 @@ APP_URL=https://seu-app.onrender.com
 FRONTEND_URL=https://react-frontend-vihi.onrender.com
 
 # Outras variáveis de ambiente (ajuste conforme necessário)
-# JWT_SECRET=sua-chave-secreta-aqui
+JWT_SECRET=
 # JWT_EXPIRES_IN=7d
 # PORT=3000
 # NODE_ENV=production

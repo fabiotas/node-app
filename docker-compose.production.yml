@@ -1,0 +1,57 @@
+name: areahub-production
+
+services:
+  mongo:
+    image: mongo:7
+    command: ["mongod", "--replSet", "areahub", "--keyFile", "/run/areahub/mongo-key", "--bind_ip_all"]
+    restart: unless-stopped
+    env_file: mongo.env
+    volumes:
+      - mongo-data:/data/db
+      - ./mongo-key:/run/areahub/mongo-key:ro
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "if (!db.hello().isWritablePrimary) quit(1)"]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+
+  backend:
+    image: ${PRODUCTION_API_IMAGE:?Set PRODUCTION_API_IMAGE}
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    env_file: runtime.env
+    ports: ["127.0.0.1:1891:3000"]
+    networks:
+      default:
+        aliases: [areahub-production-api]
+      database: {}
+    volumes:
+      - uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(response=>process.exit(response.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  frontend:
+    image: ${PRODUCTION_FRONTEND_IMAGE:?Set PRODUCTION_FRONTEND_IMAGE}
+    restart: unless-stopped
+    ports: ["127.0.0.1:1890:80"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+networks:
+  database:
+    internal: true
+
+volumes:
+  mongo-data:
+  uploads:
+    external: true
+    name: ${PRODUCTION_UPLOADS_VOLUME:?Set PRODUCTION_UPLOADS_VOLUME}

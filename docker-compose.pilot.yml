@@ -1,0 +1,64 @@
+name: areahub-pilot
+
+services:
+  mongo:
+    image: mongo:7
+    command: ["mongod", "--replSet", "pilot", "--bind_ip_all"]
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    networks: [database]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --eval
+          'try { rs.status() } catch (e) { if (e.code !== 94) throw e;
+          rs.initiate({_id:"pilot",members:[{_id:0,host:"mongo:27017"}]}) };
+          if (!db.hello().isWritablePrimary) quit(1)'
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  api:
+    image: ${PILOT_API_IMAGE:?Set PILOT_API_IMAGE}
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    env_file:
+      - pilot.env
+      - path: openai.env
+        required: false
+    environment:
+      NODE_ENV: production
+      MONGODB_URI: mongodb://mongo:27017/areahub-pilot?replicaSet=pilot
+      BASE_URL: https://piloto.areahub.com.br
+      FRONTEND_URL: https://piloto.areahub.com.br
+    ports: ["127.0.0.1:1881:3000"]
+    networks: [default, database]
+    volumes:
+      - uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  frontend:
+    image: ${PILOT_FRONTEND_IMAGE:?Set PILOT_FRONTEND_IMAGE}
+    restart: unless-stopped
+    ports: ["127.0.0.1:1880:80"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+networks:
+  database:
+    internal: true
+
+volumes:
+  mongo-data:
+  uploads:

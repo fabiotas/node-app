@@ -1,0 +1,259 @@
+const crypto = require('node:crypto');
+const mongoose = require('mongoose');
+const User = require('../models/User');
+const Area = require('../models/Area');
+const Occupancy = require('../models/Occupancy');
+const Account = require('../models/WhatsAppAccount');
+const Action = require('../models/WhatsAppAction');
+const agenda = require('./agendaService');
+
+const CHALLENGE_MS = 10 * 60 * 1000;
+const ACTION_MS = 15 * 60 * 1000;
+
+function hash(value) {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function phoneNumber(value) {
+  if (typeof value !== 'string' || !/^\+?[1-9]\d{7,14}$/.test(value)) {
+    throw agenda.agendaError(400, 'Número de WhatsApp inválido.');
+  }
+  return '+' + value.replace(/^\+/, '');
+}
+
+function messageId(value) {
+  if (typeof value !== 'string' || !/^[!-~]{1,255}$/.test(value)) {
+    throw agenda.agendaError(400, 'Identificador de mensagem inválido.');
+  }
+  return value;
+}
+
+function objectId(value) {
+  if (!mongoose.isObjectIdOrHexString(value)) throw agenda.agendaError(400, 'Identificador inválido.');
+  return value;
+}
+
+function assistantNumber() {
+  return process.env.WHATSAPP_ASSISTANT_NUMBER || null;
+}
+
+async function profile(owner) {
+  const account = await Account.findOne({ owner }).select('phone verifiedAt challengeExpiresAt');
+  const pendingUntil = account?.challengeExpiresAt;
+  return {
+    phone: account?.phone || null,
+    verifiedAt: account?.verifiedAt || null,
+    pendingUntil: pendingUntil > new Date() ? pendingUntil : null,
+    assistantNumber: assistantNumber()
+  };
+}
+
+async function createChallenge(owner) {
+  await eligibleOwner(owner);
+  await Account.init();
+  const code = crypto.randomBytes(18).toString('base64url');
+  const expiresAt = new Date(Date.now() + CHALLENGE_MS);
+  await Account.findOneAndUpdate({ owner }, {
+    $set: { challengeHash: hash(code), challengeExpiresAt: expiresAt }
+  }, { upsert: true });
+  return { code, expiresAt, assistantNumber: assistantNumber() };
+}
+
+async function revoke(owner) {
+  await Account.updateOne({ owner }, {
+    $unset: {
+      phone: 1, verifiedAt: 1, linkedByMessageId: 1,
+      challengeHash: 1, challengeExpiresAt: 1, pendingAction: 1
+    }
+  });
+}
+
+function ineligibleSender() {
+  return Object.assign(agenda.agendaError(403, 'A conta precisa estar ativa, aprovada e administrar uma área.'), {
+    silent: true
+  });
+}
+
+async function eligibleOwner(owner, session) {
+  const user = await User.exists({ _id: owner, active: true, approvalStatus: 'approved' }).session(session || null);
+  if (!user || !await Area.exists({ owner }).session(session || null)) throw ineligibleSender();
+}
+
+async function link(sender, id, code) {
+  const phone = phoneNumber(sender);
+  const origin = messageId(id);
+  if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{24}$/.test(code)) {
+    throw agenda.agendaError(400, 'Código de vinculação inválido.');
+  }
+  await Account.init();
+  try {
+    return await mongoose.connection.transaction(async session => {
+      const alreadyLinked = await Account.findOne({ phone, linkedByMessageId: origin }).session(session);
+      if (alreadyLinked) {
+        await eligibleOwner(alreadyLinked.owner, session);
+        return { linked: true };
+      }
+      const account = await Account.findOneAndUpdate({
+        challengeHash: hash(code), challengeExpiresAt: { $gt: new Date() }
+      }, {
+        $set: { phone, verifiedAt: new Date(), linkedByMessageId: origin },
+        $unset: { challengeHash: 1, challengeExpiresAt: 1, pendingAction: 1 }
+      }, { new: true, session });
+      if (!account) throw agenda.agendaError(404, 'Código inválido, usado ou expirado. Gere outro no perfil.');
+      await eligibleOwner(account.owner, session);
+      return { linked: true };
+    });
+  } catch (error) {
+    if (error.code === 11000) throw agenda.agendaError(409, 'Este número já está vinculado a outra conta.');
+    throw error;
+  }
+}
+
+async function linkedAccount(sender, session, lock = false) {
+  const phone = phoneNumber(sender);
+  const filter = { phone, verifiedAt: { $type: 'date' } };
+  const account = lock
+    ? await Account.findOneAndUpdate(filter, { $inc: { version: 1 } }, { session, new: true })
+    : await Account.findOne(filter).session(session || null);
+  if (!account) throw ineligibleSender();
+  await eligibleOwner(account.owner, session);
+  return account;
+}
+
+async function listAreas(sender) {
+  const account = await linkedAccount(sender);
+  return Area.find({ owner: account.owner }).select('name timeZone active').sort('name');
+}
+
+async function availability(sender, areaId, firstDay, lastDay) {
+  const account = await linkedAccount(sender);
+  const area = await Area.findOne({ _id: objectId(areaId), owner: account.owner }).select('timeZone');
+  if (!area) throw agenda.agendaError(404, 'Área não encontrada.');
+  const range = agenda.calendarRange(firstDay, lastDay, area.timeZone);
+  return { available: !(await agenda.hasConflict(area, range)), timeZone: area.timeZone };
+}
+
+function present(action) {
+  return {
+    id: action.id, areaId: action.area, areaName: action.areaName, timeZone: action.timeZone,
+    operation: action.operation, firstDay: action.firstDay, lastDay: action.lastDay, reason: action.reason,
+    expiresAt: action.expiresAt, appliedAt: action.appliedAt || null
+  };
+}
+
+async function propose(sender, sourceId, input) {
+  const sourceMessageId = messageId(sourceId);
+  const areaId = objectId(input.areaId);
+  if (!['occupy', 'release'].includes(input.operation)) {
+    throw agenda.agendaError(400, 'Operação inválida.');
+  }
+  await Action.init();
+  return mongoose.connection.transaction(async session => {
+    const account = await linkedAccount(sender, session, true);
+    const existing = await Action.findOne({ sourceMessageId }).session(session);
+    if (existing) {
+      if (!existing.owner.equals(account.owner) || existing.phone !== account.phone ||
+          (!existing.appliedAt && (!account.pendingAction?.equals(existing._id) || existing.expiresAt <= new Date()))) {
+        throw agenda.agendaError(409, 'Esta mensagem já foi processada.');
+      }
+      return present(existing);
+    }
+    if (await Action.exists({ confirmationMessageId: sourceMessageId }).session(session)) {
+      throw agenda.agendaError(409, 'Esta mensagem já foi processada.');
+    }
+    const area = await Area.findOne({ _id: areaId, owner: account.owner }).session(session);
+    if (!area) throw agenda.agendaError(404, 'Área não encontrada.');
+
+    let details;
+    if (input.operation === 'occupy') {
+      agenda.validateReason(input.reason);
+      const range = agenda.calendarRange(input.firstDay, input.lastDay, area.timeZone);
+      if (await agenda.hasConflict(area, range, session)) {
+        throw agenda.agendaError(409, 'Já existe uma ocupação ou reserva neste período.');
+      }
+      details = { firstDay: input.firstDay, lastDay: input.lastDay, reason: input.reason };
+    } else {
+      const entry = await Occupancy.findOne({
+        _id: objectId(input.entryId), area: area._id, releasedAt: null
+      }).session(session);
+      if (!entry) throw agenda.agendaError(404, 'Ocupação ativa não encontrada.');
+      details = {
+        firstDay: entry.firstDay, lastDay: entry.lastDay, reason: entry.reason,
+        entry: entry._id, entryVersion: entry.updatedAt
+      };
+    }
+
+    const [action] = await Action.create([{
+      owner: account.owner, phone: account.phone, area: area._id, areaName: area.name,
+      timeZone: area.timeZone, operation: input.operation, ...details, sourceMessageId,
+      expiresAt: new Date(Date.now() + ACTION_MS)
+    }], { session });
+    account.pendingAction = action._id;
+    await account.save({ session });
+    return present(action);
+  });
+}
+
+async function listOccupancies(sender, areaId, firstDay, lastDay) {
+  const account = await linkedAccount(sender);
+  const area = await Area.findOne({ _id: objectId(areaId), owner: account.owner });
+  if (!area) throw agenda.agendaError(404, 'Área não encontrada.');
+  const range = agenda.calendarRange(firstDay, lastDay, area.timeZone);
+  return Occupancy.find({
+    area: area._id, releasedAt: null, start: { $lt: range.end }, end: { $gt: range.start }
+  }).select('firstDay lastDay reason').sort('start');
+}
+
+async function pending(sender) {
+  const account = await linkedAccount(sender);
+  if (!account.pendingAction) return null;
+  const action = await Action.findOne({
+    _id: account.pendingAction, owner: account.owner, phone: account.phone, expiresAt: { $gt: new Date() }
+  });
+  if (!action || !await Area.exists({ _id: action.area, owner: account.owner })) return null;
+  return present(action);
+}
+
+async function confirm(sender, id, actionId) {
+  const confirmationMessageId = messageId(id);
+  await Action.init();
+  try {
+    return await mongoose.connection.transaction(async session => {
+      const account = await linkedAccount(sender, session, true);
+      const action = await Action.findOne({
+        _id: objectId(actionId), owner: account.owner, phone: account.phone
+      }).session(session);
+      if (!action) throw agenda.agendaError(404, 'Confirmação não encontrada.');
+      const area = await agenda.lockArea(action.area, account.owner, session);
+      if (action.appliedAt) return present(action);
+      if (await Action.exists({ sourceMessageId: confirmationMessageId }).session(session)) {
+        throw agenda.agendaError(409, 'A confirmação precisa vir de uma nova mensagem.');
+      }
+      if (!account.pendingAction?.equals(action._id) || action.expiresAt <= new Date()) {
+        throw agenda.agendaError(409, 'A confirmação expirou ou foi substituída. Envie um novo pedido.');
+      }
+      if (area.timeZone !== action.timeZone || area.name !== action.areaName) {
+        throw agenda.agendaError(409, 'A área mudou. Envie um novo pedido.');
+      }
+      if (action.operation === 'occupy') {
+        const entry = await agenda.occupy(area, account.owner, action, session);
+        action.entry = entry._id;
+      } else {
+        await agenda.release(area, account.owner, action.entry, session, action.entryVersion);
+      }
+      action.appliedAt = new Date();
+      action.confirmationMessageId = confirmationMessageId;
+      await action.save({ session });
+      account.pendingAction = undefined;
+      await account.save({ session });
+      return present(action);
+    });
+  } catch (error) {
+    if (error.code === 11000) throw agenda.agendaError(409, 'Esta confirmação já foi processada.');
+    throw error;
+  }
+}
+
+module.exports = {
+  profile, createChallenge, revoke, link, listAreas, availability, listOccupancies, pending, propose, confirm
+};

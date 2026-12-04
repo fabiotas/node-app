@@ -29,17 +29,23 @@ cat > package.json << 'PKGEOF'
 PKGEOF
 
 # .env
-cat > .env << 'ENVEOF'
+umask 077
+JWT_SECRET=$(openssl rand -hex 32) || exit 1
+cat > .env << ENVEOF
 PORT=3000
 NODE_ENV=development
 MONGODB_URI=mongodb://localhost:27017/node-user-api
-JWT_SECRET=minha-chave-secreta-super-segura-123456
+JWT_SECRET=$JWT_SECRET
 JWT_EXPIRES_IN=7d
 ENVEOF
 
 # src/server.js
 cat > src/server.js << 'SRVEOF'
 require('dotenv').config();
+if (Buffer.byteLength(process.env.JWT_SECRET || '') < 32 || !process.env.MONGODB_URI) {
+  console.error('Configure JWT_SECRET e MONGODB_URI.');
+  process.exit(1);
+}
 const express = require('express');
 const cors = require('cors');
 const connectDB = require('./config/database');
@@ -170,7 +176,7 @@ const { validationResult } = require('express-validator');
 const generateToken = (userId) => {
   return jwt.sign(
     { id: userId },
-    process.env.JWT_SECRET || 'sua-chave-secreta-aqui',
+    process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
   );
 };
@@ -591,7 +597,7 @@ exports.protect = async (req, res, next) => {
     }
 
     try {
-      const decoded = jwt.verify(token, process.env.JWT_SECRET || 'sua-chave-secreta-aqui');
+      const decoded = jwt.verify(token, process.env.JWT_SECRET);
       const user = await User.findById(decoded.id);
       
       if (!user) {

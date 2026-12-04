@@ -124,6 +124,19 @@ const areaSchema = new mongoose.Schema({
     ref: 'User',
     required: [true, 'Proprietario e obrigatorio']
   },
+  timeZone: {
+    type: String,
+    default: 'America/Sao_Paulo',
+    validate(value) {
+      try {
+        new Intl.DateTimeFormat('pt-BR', { timeZone: value });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  },
+  agendaVersion: { type: Number, default: 0 },
   whatsapp: {
     type: String,
     trim: true,
@@ -167,12 +180,12 @@ areaSchema.methods.toJSON = function() {
   const obj = this.toObject();
   const images = obj.images || [];
   const shareImageIndex = obj.shareImageIndex !== undefined ? obj.shareImageIndex : 0;
-  
+
   // Garantir que o índice seja válido
-  const validShareImageIndex = (shareImageIndex >= 0 && shareImageIndex < images.length) 
-    ? shareImageIndex 
+  const validShareImageIndex = (shareImageIndex >= 0 && shareImageIndex < images.length)
+    ? shareImageIndex
     : (images.length > 0 ? 0 : null);
-  
+
   const result = {
     _id: obj._id,
     name: obj.name,
@@ -188,6 +201,7 @@ areaSchema.methods.toJSON = function() {
     shareImageIndex: validShareImageIndex,
     shareImage: validShareImageIndex !== null ? images[validShareImageIndex] : null, // URL da imagem de compartilhamento
     owner: obj.owner,
+    timeZone: obj.timeZone,
     showWhatsapp: obj.showWhatsapp !== undefined ? obj.showWhatsapp : false,
     faqs: obj.faqs || [],
     active: obj.active,

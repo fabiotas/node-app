@@ -10,11 +10,6 @@ const seedAdmin = async () => {
     const existingAdmin = await User.findOne({ role: 'admin' });
     
     if (existingAdmin) {
-      if (existingAdmin.approvalStatus !== 'approved' || !existingAdmin.active) {
-        existingAdmin.approvalStatus = 'approved';
-        existingAdmin.active = true;
-        await existingAdmin.save();
-      }
       console.log('✓ Usuário admin já existe no sistema');
       return;
     }

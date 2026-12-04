@@ -1,6 +1,16 @@
 // Carregar .env apenas se as variáveis não estiverem definidas (não sobrescrever variáveis de ambiente)
 // Isso garante que variáveis do docker-compose.yml tenham prioridade
 require('dotenv').config({ override: false });
+
+const jwtSecret = process.env.JWT_SECRET || '';
+if (Buffer.byteLength(jwtSecret.trim(), 'utf8') < 32 || /^(sua-chave-|troque-|change.?me)/i.test(jwtSecret.trim())) {
+  console.error('Configure JWT_SECRET com pelo menos 32 bytes e um valor próprio.');
+  process.exit(1);
+}
+if (!process.env.MONGODB_URI?.trim()) {
+  console.error('Configure MONGODB_URI antes de iniciar a API.');
+  process.exit(1);
+}
 const express = require('express');
 const cors = require('cors');
 const connectDB = require('./config/database');
@@ -10,6 +20,7 @@ const areaRoutes = require('./routes/areaRoutes');
 const bookingRoutes = require('./routes/bookingRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
 const adminRoutes = require('./routes/adminRoutes');
+const whatsappRoutes = require('./routes/whatsappRoutes');
 const { UPLOAD_DIR } = require('./config/upload');
 
 const app = express();
@@ -21,91 +32,23 @@ console.log('SUPABASE_JWT_SECRET:', process.env.SUPABASE_JWT_SECRET ? 'CONFIGURA
 console.log('Todas as variáveis SUPABASE/JWT:', Object.keys(process.env).filter(k => k.includes('SUPABASE') || k.includes('JWT')));
 console.log('=============================');
 
-connectDB();
+const { origins, csrf } = require('./services/browserSession');
 
-// Configuração de CORS
-const allowedOrigins = [
-  'https://react-frontend-vihi.onrender.com',
-  'https://areahub.com.br',
-  'https://www.areahub.com.br',
-  'http://localhost:3000',
-  'http://localhost:3001',
-  'http://localhost:5173',
-  'http://localhost:5174',
-  process.env.FRONTEND_URL // Permite configurar via variável de ambiente
-].filter(Boolean); // Remove valores undefined/null
-
-const corsOptions = {
-  origin: function (origin, callback) {
-    // Log para debug
-    console.log('CORS - Origin recebida:', origin || 'sem origin');
-    console.log('CORS - Origens permitidas:', allowedOrigins);
-
-    // Permitir requisições sem origin (ex: Postman, mobile apps, requisições do mesmo servidor)
-    if (!origin) {
-      return callback(null, true);
-    }
-
-    // Verificar se a origin está na lista de permitidas
-    if (allowedOrigins.indexOf(origin) !== -1) {
-      callback(null, true);
-    } else {
-      // Em desenvolvimento, permitir qualquer origin
-      if (process.env.NODE_ENV === 'development') {
-        console.log('CORS - Permitindo origin em desenvolvimento:', origin);
-        callback(null, true);
-      } else {
-        console.error('CORS bloqueado - Origin não permitida:', origin);
-        callback(new Error('Não permitido pelo CORS'));
-      }
-    }
+// The public API is behind one Nginx hop.
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || origins.has(origin)) return callback(null, true);
+    callback(new Error('Não permitido pelo CORS'));
   },
-  credentials: true, // Permite envio de cookies/credenciais
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: [
-    'Content-Type', 
-    'Authorization', 
-    'X-Requested-With',
-    'Accept',
-    'Origin',
-    'Access-Control-Request-Method',
-    'Access-Control-Request-Headers'
-  ],
-  exposedHeaders: ['Authorization'],
-  preflightContinue: false,
-  optionsSuccessStatus: 204
-};
+  credentials: true,
+  methods: ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-AreaHub-Request', 'Accept']
+}));
+app.use('/api', csrf);
 
-// Middleware para tratar requisições OPTIONS (preflight) ANTES de tudo
-app.use((req, res, next) => {
-  if (req.method === 'OPTIONS') {
-    const origin = req.headers.origin;
-    const isAllowed = !origin || 
-                     allowedOrigins.indexOf(origin) !== -1 || 
-                     process.env.NODE_ENV === 'development';
-    
-    if (isAllowed) {
-      res.header('Access-Control-Allow-Origin', origin || '*');
-      res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
-      res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept, Origin, Access-Control-Request-Method, Access-Control-Request-Headers');
-      res.header('Access-Control-Allow-Credentials', 'true');
-      res.header('Access-Control-Max-Age', '86400'); // Cache por 24 horas
-      return res.status(204).end();
-    } else {
-      // Origin não permitida - retornar 403
-      return res.status(403).json({
-        success: false,
-        message: 'Origem não permitida pelo CORS',
-        origin: origin
-      });
-    }
-  }
-  next();
-});
-
-// Aplicar CORS antes de qualquer outra coisa
-app.use(cors(corsOptions));
-
+app.use('/internal/waha/webhook', require('./routes/wahaWebhook'));
 app.use(express.json());
 
 // Arquivos de upload (imagens na VPS) - rota pública para leitura
@@ -117,6 +60,7 @@ app.use('/api/areas', areaRoutes);
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/internal/whatsapp', whatsappRoutes);
 
 // Health check endpoint - usado para keep-alive e monitoramento
 app.get('/api/health', (req, res) => {
@@ -165,6 +109,8 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 3000;
 
-app.listen(PORT, () => {
-  console.log(`Servidor rodando na porta ${PORT}`);
+connectDB().then(() => {
+  app.listen(PORT, () => {
+    console.log(`Servidor rodando na porta ${PORT}`);
+  });
 });
