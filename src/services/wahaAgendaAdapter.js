@@ -1,4 +1,5 @@
 const agenda = require('./whatsappAgendaService');
+const limits = require('./usageLimits');
 const ai = require('./openaiAgendaInterpreter');
 
 const reasons = { locacao: 'rental', manutencao: 'maintenance', particular: 'personal' };
@@ -31,10 +32,11 @@ async function reply({ sender, id, text, audio = false }) {
   if (command === 'vincular') {
     if (args.length !== 1) return null;
     try {
+      await limits.linking(sender);
       await agenda.link(sender, id, args[0]);
       return 'WhatsApp verificado no ÁreaHub. Envie ÁREAS para consultar suas áreas.';
     } catch (error) {
-      if (error.silent || [400, 404, 409].includes(error.status)) return null;
+      if (error.silent || [400, 404, 409, 429].includes(error.status)) return null;
       throw error;
     }
   }
@@ -42,6 +44,7 @@ async function reply({ sender, id, text, audio = false }) {
   try {
     const areas = await agenda.listAreas(sender);
     if (!areas.length) return null;
+    if (!audio) await limits.whatsapp(sender);
     const list = () => areas.map(area => area.id.slice(-8) + ' · ' + area.name).join('\n');
     if (command === 'areas' && args.length === 0) return list();
     if (command === 'confirmar' && args.length === 1) {
@@ -52,8 +55,10 @@ async function reply({ sender, id, text, audio = false }) {
       if (!ai.enabled() || ['ajuda', 'confirmar', 'sim', 'nao'].includes(command)) return help;
       let intent;
       try {
+        await limits.modelText();
         intent = await ai.interpret(text, areas);
-      } catch {
+      } catch (error) {
+        if (error.status === 429) return error.message;
         return 'Não consegui interpretar o pedido agora. Envie AJUDA para ver os comandos disponíveis.';
       }
       if (intent.action === 'list') return list();

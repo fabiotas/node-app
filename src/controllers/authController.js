@@ -1,3 +1,4 @@
+const { writeCookie } = require('../services/browserSession');
 const User = require('../models/User');
 const jwt = require('jsonwebtoken');
 const { validationResult } = require('express-validator');
@@ -58,7 +59,7 @@ exports.register = async (req, res) => {
       approvalStatus: 'approved',
       active: true
     });
-    const token = generateToken(user);
+    writeCookie(res, generateToken(user));
 
     // Enviar email de boas-vindas (em background, não bloqueia a resposta)
     emailService.sendWelcomeEmail(email, name)
@@ -77,7 +78,7 @@ exports.register = async (req, res) => {
     res.status(201).json({
       success: true,
       message: 'Usuario registrado com sucesso. Um email de boas-vindas foi enviado.',
-      data: { user: user.toPublicJSON(), token }
+      data: { user: user.toPublicJSON() }
     });
   } catch (error) {
     res.status(500).json({
@@ -124,12 +125,12 @@ exports.login = async (req, res) => {
       });
     }
 
-    const token = generateToken(user);
+    writeCookie(res, generateToken(user));
 
     res.json({
       success: true,
       message: 'Login realizado com sucesso',
-      data: { user: user.toPublicJSON(), token }
+      data: { user: user.toPublicJSON() }
     });
   } catch (error) {
     res.status(500).json({

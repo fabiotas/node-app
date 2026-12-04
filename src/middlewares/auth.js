@@ -1,11 +1,12 @@
 const jwt = require('jsonwebtoken');
+const { getCookie } = require('../services/browserSession');
 const User = require('../models/User');
 
 exports.protect = async (req, res, next) => {
   try {
-    let token;
+    let token = getCookie(req);
 
-    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
+    if (!token && req.headers.authorization?.startsWith('Bearer ')) {
       token = req.headers.authorization.split(' ')[1];
     }
 
@@ -34,6 +35,7 @@ exports.protect = async (req, res, next) => {
         });
       }
 
+      res.set('Cache-Control', 'no-store');
       req.user = user;
       next();
     } catch (error) {

@@ -2,6 +2,7 @@ const { createHmac, timingSafeEqual } = require('node:crypto');
 const express = require('express');
 const Receipt = require('../models/WahaReceipt');
 const { reply } = require('../services/wahaAgendaAdapter');
+const limits = require('../services/usageLimits');
 const { listAreas } = require('../services/whatsappAgendaService');
 const { isAudio, transcribe } = require('../services/wahaAudioTranscription');
 
@@ -58,8 +59,11 @@ async function audioReply(payload, sender, session, id) {
   if (!await claimReceipt(id)) return null;
   let transcript;
   try {
+    await limits.audio(sender);
+    await limits.modelAudio();
     transcript = await transcribe(payload, session, waha);
   } catch (error) {
+    if (error.status === 429) return error.message;
     console.error('WAHA audio transcription failed:', error.name, error.message);
     return 'Não consegui transcrever o áudio. Envie um áudio curto ou escreva o pedido.';
   }
