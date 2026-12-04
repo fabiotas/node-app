@@ -1,12 +1,15 @@
 const whatsapp = require('../services/whatsappAgendaService');
 
-function respond(handler, status = 200) {
+function respond(handler, status = 200, { internal = false, silentStatuses = [] } = {}) {
   return async (req, res) => {
     res.set('Cache-Control', 'no-store');
     try {
       const data = await handler(req);
       res.status(status).json({ success: true, data });
     } catch (error) {
+      if (internal && (error.silent || silentStatuses.includes(error.status))) {
+        return res.status(204).end();
+      }
       if (!error.status) console.error('Falha na operação do WhatsApp:', error.name);
       res.status(error.status || 500).json({
         success: false,
@@ -23,16 +26,20 @@ exports.revoke = respond(async req => {
   return { linked: false };
 });
 
-exports.link = respond(req => whatsapp.link(req.body.sender, req.body.messageId, req.body.code));
-exports.listAreas = respond(req => whatsapp.listAreas(req.body.sender));
-exports.availability = respond(req => {
+const inbound = (handler, status = 200, silentStatuses) => respond(handler, status, {
+  internal: true, silentStatuses
+});
+
+exports.link = inbound(req => whatsapp.link(req.body.sender, req.body.messageId, req.body.code), 200, [400, 404, 409]);
+exports.listAreas = inbound(req => whatsapp.listAreas(req.body.sender));
+exports.availability = inbound(req => {
   const { sender, areaId, firstDay, lastDay } = req.body;
   return whatsapp.availability(sender, areaId, firstDay, lastDay);
 });
-exports.listOccupancies = respond(req => {
+exports.listOccupancies = inbound(req => {
   const { sender, areaId, firstDay, lastDay } = req.body;
   return whatsapp.listOccupancies(sender, areaId, firstDay, lastDay);
 });
-exports.pending = respond(req => whatsapp.pending(req.body.sender));
-exports.propose = respond(req => whatsapp.propose(req.body.sender, req.body.messageId, req.body), 201);
-exports.confirm = respond(req => whatsapp.confirm(req.body.sender, req.body.messageId, req.body.actionId));
+exports.pending = inbound(req => whatsapp.pending(req.body.sender));
+exports.propose = inbound(req => whatsapp.propose(req.body.sender, req.body.messageId, req.body), 201);
+exports.confirm = inbound(req => whatsapp.confirm(req.body.sender, req.body.messageId, req.body.actionId));

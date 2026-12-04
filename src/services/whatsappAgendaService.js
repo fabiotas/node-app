@@ -49,7 +49,7 @@ async function profile(owner) {
 }
 
 async function createChallenge(owner) {
-  await activeOwner(owner);
+  await eligibleOwner(owner);
   await Account.init();
   const code = crypto.randomBytes(18).toString('base64url');
   const expiresAt = new Date(Date.now() + CHALLENGE_MS);
@@ -68,9 +68,15 @@ async function revoke(owner) {
   });
 }
 
-async function activeOwner(owner, session) {
+function ineligibleSender() {
+  return Object.assign(agenda.agendaError(403, 'A conta precisa estar ativa, aprovada e administrar uma área.'), {
+    silent: true
+  });
+}
+
+async function eligibleOwner(owner, session) {
   const user = await User.exists({ _id: owner, active: true, approvalStatus: 'approved' }).session(session || null);
-  if (!user) throw agenda.agendaError(403, 'A conta precisa estar ativa e aprovada.');
+  if (!user || !await Area.exists({ owner }).session(session || null)) throw ineligibleSender();
 }
 
 async function link(sender, id, code) {
@@ -84,7 +90,7 @@ async function link(sender, id, code) {
     return await mongoose.connection.transaction(async session => {
       const alreadyLinked = await Account.findOne({ phone, linkedByMessageId: origin }).session(session);
       if (alreadyLinked) {
-        await activeOwner(alreadyLinked.owner, session);
+        await eligibleOwner(alreadyLinked.owner, session);
         return { linked: true };
       }
       const account = await Account.findOneAndUpdate({
@@ -94,7 +100,7 @@ async function link(sender, id, code) {
         $unset: { challengeHash: 1, challengeExpiresAt: 1, pendingAction: 1 }
       }, { new: true, session });
       if (!account) throw agenda.agendaError(404, 'Código inválido, usado ou expirado. Gere outro no perfil.');
-      await activeOwner(account.owner, session);
+      await eligibleOwner(account.owner, session);
       return { linked: true };
     });
   } catch (error) {
@@ -109,8 +115,8 @@ async function linkedAccount(sender, session, lock = false) {
   const account = lock
     ? await Account.findOneAndUpdate(filter, { $inc: { version: 1 } }, { session, new: true })
     : await Account.findOne(filter).session(session || null);
-  if (!account) throw agenda.agendaError(403, 'Vincule seu WhatsApp em Meu Perfil no site do ÁreaHub.');
-  await activeOwner(account.owner, session);
+  if (!account) throw ineligibleSender();
+  await eligibleOwner(account.owner, session);
   return account;
 }
 
