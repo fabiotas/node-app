@@ -22,9 +22,12 @@ function proposal(action) {
     'Responda CONFIRMAR ' + action.id + ' para aplicar. O pedido expira em 15 minutos.';
 }
 
-async function reply({ sender, id, text }) {
+async function reply({ sender, id, text, audio = false }) {
   const [rawCommand, ...args] = text.trim().split(/\s+/);
   let command = normalize(rawCommand);
+  if (audio && ['confirmar', 'vincular'].includes(command)) {
+    return 'Digite o comando com o código para confirmar ou vincular sua conta.';
+  }
   if (command === 'vincular') {
     if (args.length !== 1) return null;
     try {

@@ -2,6 +2,8 @@ const { createHmac, timingSafeEqual } = require('node:crypto');
 const express = require('express');
 const Receipt = require('../models/WahaReceipt');
 const { reply } = require('../services/wahaAgendaAdapter');
+const { listAreas } = require('../services/whatsappAgendaService');
+const { isAudio, transcribe } = require('../services/wahaAudioTranscription');
 
 const router = express.Router();
 const phoneChat = /^([1-9]\d{7,14})@c\.us$/;
@@ -17,6 +19,7 @@ function validSignature(req) {
 
 async function waha(path, body) {
   return fetch(new URL(path, process.env.WAHA_URL), {
+    redirect: 'error',
     method: body ? 'POST' : 'GET',
     headers: { 'X-Api-Key': process.env.WAHA_API_KEY, 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
@@ -35,6 +38,34 @@ async function resolveSender(chatId, session) {
   return phoneChat.exec(contact.pn)?.[1] || null;
 }
 
+async function claimReceipt(id) {
+  try {
+    await Receipt.create({ _id: id, expiresAt: new Date(Date.now() + dedupWindow) });
+    return true;
+  } catch (error) {
+    if (error.code === 11000) return false;
+    throw error;
+  }
+}
+
+async function audioReply(payload, sender, session, id) {
+  try {
+    if (!(await listAreas(sender)).length) return null;
+  } catch (error) {
+    if (error.silent) return null;
+    throw error;
+  }
+  if (!await claimReceipt(id)) return null;
+  let transcript;
+  try {
+    transcript = await transcribe(payload, session, waha);
+  } catch (error) {
+    console.error('WAHA audio transcription failed:', error.name, error.message);
+    return 'Não consegui transcrever o áudio. Envie um áudio curto ou escreva o pedido.';
+  }
+  return reply({ sender, id, text: transcript, audio: true });
+}
+
 router.post('/', express.raw({ type: 'application/json', limit: '512kb' }), async (req, res) => {
   const { WAHA_HOOK_SECRET, WAHA_SESSION, WAHA_URL, WAHA_API_KEY } = process.env;
   if (!WAHA_HOOK_SECRET || !WAHA_SESSION || !WAHA_URL || !WAHA_API_KEY) return res.sendStatus(404);
@@ -48,25 +79,23 @@ router.post('/', express.raw({ type: 'application/json', limit: '512kb' }), asyn
   const payload = event?.payload;
   if (event?.event !== 'message' || event.session !== WAHA_SESSION || payload?.fromMe !== false ||
       typeof payload.from !== 'string' || typeof payload.id !== 'string' ||
-      !/^[!-~]{1,235}$/.test(payload.id) || typeof payload.body !== 'string' ||
-      !payload.body.trim() || payload.body.length > 3000 || payload.hasMedia) {
+      !/^[!-~]{1,235}$/.test(payload.id)) {
     return res.status(204).end();
   }
+
+  const audio = isAudio(payload);
+  if (!audio && (payload.hasMedia || typeof payload.body !== 'string' ||
+      !payload.body.trim() || payload.body.length > 3000)) return res.status(204).end();
 
   const id = 'waha:' + payload.id;
   try {
     if (await Receipt.exists({ _id: id })) return res.status(204).end();
     const sender = await resolveSender(payload.from, WAHA_SESSION);
     if (!sender) return res.status(204).end();
-    const text = await reply({ sender, text: payload.body, id });
-    if (!text) return res.status(204).end();
-
-    try {
-      await Receipt.create({ _id: id, expiresAt: new Date(Date.now() + dedupWindow) });
-    } catch (error) {
-      if (error.code === 11000) return res.status(204).end();
-      throw error;
-    }
+    const text = audio
+      ? await audioReply(payload, sender, WAHA_SESSION, id)
+      : await reply({ sender, text: payload.body, id });
+    if (!text || (!audio && !await claimReceipt(id))) return res.status(204).end();
 
     try {
       const sent = await waha('/api/sendText', {
