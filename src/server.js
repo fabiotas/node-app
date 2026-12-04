@@ -1,6 +1,16 @@
 // Carregar .env apenas se as variáveis não estiverem definidas (não sobrescrever variáveis de ambiente)
 // Isso garante que variáveis do docker-compose.yml tenham prioridade
 require('dotenv').config({ override: false });
+
+const jwtSecret = process.env.JWT_SECRET || '';
+if (Buffer.byteLength(jwtSecret.trim(), 'utf8') < 32 || /^(sua-chave-|troque-|change.?me)/i.test(jwtSecret.trim())) {
+  console.error('Configure JWT_SECRET com pelo menos 32 bytes e um valor próprio.');
+  process.exit(1);
+}
+if (!process.env.MONGODB_URI?.trim()) {
+  console.error('Configure MONGODB_URI antes de iniciar a API.');
+  process.exit(1);
+}
 const express = require('express');
 const cors = require('cors');
 const connectDB = require('./config/database');
@@ -21,8 +31,6 @@ console.log('MONGODB_URI:', process.env.MONGODB_URI ? 'CONFIGURADO' : 'NÃO CONF
 console.log('SUPABASE_JWT_SECRET:', process.env.SUPABASE_JWT_SECRET ? 'CONFIGURADO' : 'NÃO CONFIGURADO');
 console.log('Todas as variáveis SUPABASE/JWT:', Object.keys(process.env).filter(k => k.includes('SUPABASE') || k.includes('JWT')));
 console.log('=============================');
-
-connectDB();
 
 // Configuração de CORS
 const allowedOrigins = [
@@ -168,6 +176,8 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 3000;
 
-app.listen(PORT, () => {
-  console.log(`Servidor rodando na porta ${PORT}`);
+connectDB().then(() => {
+  app.listen(PORT, () => {
+    console.log(`Servidor rodando na porta ${PORT}`);
+  });
 });

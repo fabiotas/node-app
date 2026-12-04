@@ -1,16 +1,22 @@
 #!/bin/bash
-# Script para criar arquivo .env.docker
+set -eu
+umask 077
 
-cat > .env.docker << 'EOF'
-# Variáveis de ambiente para Docker
-SUPABASE_JWT_SECRET=XlE6/JHFrn/z0zwkD+bWCbGrTeIuVzGP+uyEc9xeEONdrPumUffz+I7f0Gg6mRAULaZFiblJCiD23cJw+f8AWA==
-NODE_ENV=development
-PORT=3000
-MONGODB_URI=mongodb://mongo:27017/node-user-api
-JWT_SECRET=minha-chave-secreta-super-segura-123456
-JWT_EXPIRES_IN=7d
-EOF
+if [ -e .env.docker ]; then
+    echo '.env.docker já existe.' >&2
+    exit 1
+fi
 
-echo "Arquivo .env.docker criado com sucesso!"
-echo "Agora execute: docker-compose down && docker-compose up -d"
+: "${MONGODB_URI:?Configure MONGODB_URI no ambiente}"
+: "${MONGO_ROOT_PASSWORD:?Configure MONGO_ROOT_PASSWORD no ambiente}"
+jwt_secret=$(openssl rand -hex 32)
+mongo_express_password=$(openssl rand -hex 32)
 
+{
+    printf '%s\n' 'NODE_ENV=development' 'PORT=3000' 'JWT_EXPIRES_IN=7d'
+    printf 'MONGODB_URI=%s\n' "$MONGODB_URI"
+    printf 'MONGO_ROOT_PASSWORD=%s\n' "$MONGO_ROOT_PASSWORD"
+    printf 'MONGO_EXPRESS_PASSWORD=%s\n' "$mongo_express_password"
+    printf 'JWT_SECRET=%s\n' "$jwt_secret"
+} > .env.docker
+echo '.env.docker criado. Use docker compose --env-file .env.docker up -d.'

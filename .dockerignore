@@ -3,6 +3,8 @@ npm-debug.log
 .git
 .gitignore
 .env
+.env.*
+*.env
 *.md
 Dockerfile*
 docker-compose*

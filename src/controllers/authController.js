@@ -14,7 +14,7 @@ const generateToken = (user) => {
       role: user.role || 'user',
       email: user.email
     },
-    process.env.JWT_SECRET || 'sua-chave-secreta-aqui',
+    process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
   );
 };
