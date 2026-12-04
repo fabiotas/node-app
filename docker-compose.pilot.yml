@@ -26,7 +26,10 @@ services:
     depends_on:
       mongo:
         condition: service_healthy
-    env_file: pilot.env
+    env_file:
+      - pilot.env
+      - path: openai.env
+        required: false
     environment:
       NODE_ENV: production
       MONGODB_URI: mongodb://mongo:27017/areahub-pilot?replicaSet=pilot

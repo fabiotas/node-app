@@ -1,4 +1,5 @@
 const agenda = require('./whatsappAgendaService');
+const ai = require('./openaiAgendaInterpreter');
 
 const reasons = { locacao: 'rental', manutencao: 'maintenance', particular: 'personal' };
 const help = [
@@ -11,6 +12,7 @@ const help = [
 ].join('\n');
 
 const normalize = value => value.normalize('NFD').replace(/\p{Mark}/gu, '').toLowerCase();
+const areaCodePattern = /^[0-9a-f]{8}$/i;
 const date = value => /^\d{4}-\d{2}-\d{2}$/.test(value || '');
 
 function proposal(action) {
@@ -22,7 +24,7 @@ function proposal(action) {
 
 async function reply({ sender, id, text }) {
   const [rawCommand, ...args] = text.trim().split(/\s+/);
-  const command = normalize(rawCommand);
+  let command = normalize(rawCommand);
   if (command === 'vincular') {
     if (args.length !== 1) return null;
     try {
@@ -37,14 +39,33 @@ async function reply({ sender, id, text }) {
   try {
     const areas = await agenda.listAreas(sender);
     if (!areas.length) return null;
-    if (command === 'areas') return areas.map(area => area.id.slice(-8) + ' · ' + area.name).join('\n');
+    const list = () => areas.map(area => area.id.slice(-8) + ' · ' + area.name).join('\n');
+    if (command === 'areas' && args.length === 0) return list();
     if (command === 'confirmar' && args.length === 1) {
       const action = await agenda.confirm(sender, id, args[0]);
       return action.operation === 'release' ? 'Ocupação liberada na agenda do ÁreaHub.' : 'Período ocupado na agenda do ÁreaHub.';
     }
-    if (!['agenda', 'ocupar', 'liberar'].includes(command)) return help;
+    if (!['agenda', 'ocupar', 'liberar'].includes(command) || !areaCodePattern.test(args[0] || '') || !date(args[1])) {
+      if (!ai.enabled() || ['ajuda', 'confirmar', 'sim', 'nao'].includes(command)) return help;
+      let intent;
+      try {
+        intent = await ai.interpret(text, areas);
+      } catch {
+        return 'Não consegui interpretar o pedido agora. Envie AJUDA para ver os comandos disponíveis.';
+      }
+      if (intent.action === 'list') return list();
+      if (intent.clarify === 'area') return 'Qual área você quer consultar ou alterar? Envie o nome completo.\n' + list();
+      if (intent.clarify === 'reason') return 'Qual é o motivo da ocupação: locação, manutenção ou uso particular? Reenvie o pedido completo.';
+      if (intent.clarify === 'date') return 'Qual é a data ou o período de dias inteiros? Reenvie o pedido com dia, mês e ano.';
+      const mapped = { availability: 'agenda', occupy: 'ocupar', release: 'liberar' }[intent.action];
+      if (!['agenda', 'ocupar', 'liberar'].includes(mapped)) return help;
+      if (!date(intent.firstDay) || !date(intent.lastDay)) return 'Envie a data completa do período que você quer consultar ou alterar.';
+      command = mapped;
+      args.splice(0, args.length, intent.areaCode || '', intent.firstDay, intent.lastDay);
+      if (command === 'ocupar' && typeof intent.reason === 'string') args.push(intent.reason);
+    }
     const areaCode = args.shift()?.toLowerCase();
-    const matches = /^[0-9a-f]{8}$/.test(areaCode || '') ? areas.filter(area => area.id.endsWith(areaCode)) : [];
+    const matches = areaCodePattern.test(areaCode || '') ? areas.filter(area => area.id.endsWith(areaCode)) : [];
     if (matches.length !== 1) return 'Envie ÁREAS para ver os códigos das suas áreas.';
     const [area] = matches;
     const firstDay = args.shift();
