@@ -7,6 +7,7 @@ const schema = new mongoose.Schema({
   phone: { type: String, required: true },
   timeZone: { type: String, required: true },
   operation: { type: String, enum: ['occupy', 'release', 'visit-create', 'visit-reschedule', 'visit-cancel'], required: true },
+  renterPhone: String,
   firstDay: String,
   lastDay: String,
   reason: { type: String, enum: ['rental', 'maintenance', 'personal'] },
