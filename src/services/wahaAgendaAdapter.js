@@ -1,6 +1,7 @@
 const agenda = require('./whatsappAgendaService');
 const limits = require('./usageLimits');
 const { contactFrom, visitSummary, handleVisit } = require('./wahaVisitAdapter');
+const { fullDate } = require('./weekendAvailability');
 const ai = require('./openaiAgendaInterpreter');
 
 const reasons = { locacao: 'rental', manutencao: 'maintenance', particular: 'personal' };
@@ -16,6 +17,8 @@ const help = [
 
 const normalize = value => value.normalize('NFD').replace(/\p{Mark}/gu, '').toLowerCase();
 const areaCodePattern = /^[0-9a-f]{8}$/i;
+const dateFollowup = /^(?:me )?(?:fale|diga|mostre|liste|mande|envie) (?:as )?datas(?: (?:(?:dos|de) )?finais de semana(?: disponiveis)?)?$/;
+const monthFollowup = /^(?:e )?(?:no )?mes (que vem|seguinte)$/;
 const date = value => /^\d{4}-\d{2}-\d{2}$/.test(value || '');
 
 function proposal(action) {
@@ -23,6 +26,24 @@ function proposal(action) {
   const period = action.firstDay === action.lastDay ? action.firstDay : action.firstDay + ' a ' + action.lastDay;
   return 'Confirma ' + verb + ' ' + action.areaName + ' em ' + period + ', dia inteiro?\n' +
     'Responda CONFIRMAR ' + action.id + ' para aplicar. O pedido expira em 15 minutos.';
+}
+
+function ownedArea(areas, code, context) {
+  if (code) {
+    const key = String(code).toLowerCase();
+    const matches = areas.filter(area => area.id.endsWith(key));
+    return matches.length === 1 ? matches[0] : null;
+  }
+  return areas.length === 1 ? areas[0] : areas.find(area => area.id === context?.areaId) || null;
+}
+
+async function lookupAvailability(run) {
+  try {
+    return await run();
+  } catch (error) {
+    if (error.silent || error.status) throw error;
+    return 'Não consegui consultar a disponibilidade agora. Tente novamente em instantes.';
+  }
 }
 
 async function reply({ sender, id, text, audio = false }) {
@@ -47,7 +68,8 @@ async function reply({ sender, id, text, audio = false }) {
     const areas = await agenda.listAreas(sender);
     if (!areas.length) return null;
     if (!audio) await limits.whatsapp(sender);
-    const list = () => areas.map(area => area.id.slice(-8) + ' · ' + area.name).join('\n');
+    const list = () => areas.map(area => area.name + ' · código ' + area.id.slice(-8)).join('\n');
+    const askArea = () => 'Qual área você quer consultar? Envie o nome completo.\n' + list();
     const contact = contactFrom(text);
     if (contact.phone && !contact.text.replace('[telefone omitido]', '').trim()) {
       const pending = await agenda.pending(sender);
@@ -69,17 +91,42 @@ async function reply({ sender, id, text, audio = false }) {
       return action.operation === 'release' ? 'Ocupação liberada na agenda do ÁreaHub.' : 'Período ocupado na agenda do ÁreaHub.';
     }
     if (!['agenda', 'ocupar', 'liberar'].includes(command) || !areaCodePattern.test(args[0] || '') || !date(args[1])) {
+      const clean = normalize(contact.text.trim()).replace(/[?!.,]+$/, '').trim().replace(/\s+/g, ' ');
+      const datesRequested = dateFollowup.test(clean);
+      const monthRequested = monthFollowup.exec(clean);
+      if (datesRequested || monthRequested) {
+        const context = await agenda.availabilityContext(sender);
+        if (!context?.kind.startsWith('weekends')) {
+          return 'Você quer ver os finais de semana de qual mês?';
+        }
+        const area = ownedArea(areas, null, context);
+        if (!area) return askArea();
+        const monthMode = datesRequested ? 'context' : monthRequested[1] === 'que vem' ? 'next' : 'following';
+        return await lookupAvailability(() => agenda.weekendAvailability(sender, area.id, { monthMode }, context));
+      }
       if (!ai.enabled() || ['ajuda', 'confirmar', 'sim', 'nao'].includes(command)) return help;
+      const context = await agenda.availabilityContext(sender);
+      const previousArea = areas.find(area => area.id === context?.areaId);
+      const modelContext = previousArea ? {
+        areaCode: previousArea.id.slice(-8), month: context.month, kind: context.kind
+      } : null;
       let intent;
       try {
         await limits.modelText();
-        intent = await ai.interpret(contact.text, areas);
+        intent = await ai.interpret(contact.text, areas, modelContext);
       } catch (error) {
         if (error.status === 429) return error.message;
         return 'Não consegui interpretar o pedido agora. Envie AJUDA para ver os comandos disponíveis.';
       }
       if (intent.action.startsWith('visit-')) return handleVisit({ sender, id, intent, areas, contact });
       if (intent.action === 'list') return list();
+      if (intent.action === 'weekend-availability') {
+        if (intent.clarify === 'area') return askArea();
+        if (intent.clarify === 'date') return 'De qual mês você quer ver os finais de semana?';
+        const area = ownedArea(areas, intent.areaCode, context);
+        if (!area) return askArea();
+        return await lookupAvailability(() => agenda.weekendAvailability(sender, area.id, intent, context));
+      }
       if (intent.clarify === 'area') return 'Qual área você quer consultar ou alterar? Envie o nome completo.\n' + list();
       if (intent.clarify === 'reason') return 'Qual é o motivo da ocupação: locação, manutenção ou uso particular? Reenvie o pedido completo.';
       if (intent.clarify === 'date') return 'Qual é a data ou o período de dias inteiros? Reenvie o pedido com dia, mês e ano.';
@@ -87,7 +134,9 @@ async function reply({ sender, id, text, audio = false }) {
       if (!['agenda', 'ocupar', 'liberar'].includes(mapped)) return help;
       if (!date(intent.firstDay) || !date(intent.lastDay)) return 'Envie a data completa do período que você quer consultar ou alterar.';
       command = mapped;
-      args.splice(0, args.length, intent.areaCode || '', intent.firstDay, intent.lastDay);
+      const selected = ownedArea(areas, intent.areaCode);
+      if (command === 'agenda' && !selected) return askArea();
+      args.splice(0, args.length, selected?.id.slice(-8) || intent.areaCode || '', intent.firstDay, intent.lastDay);
       if (command === 'ocupar' && typeof intent.reason === 'string') args.push(intent.reason);
     }
     const areaCode = args.shift()?.toLowerCase();
@@ -105,8 +154,11 @@ async function reply({ sender, id, text, audio = false }) {
     }
     if (args.length !== 0) return help;
     if (command === 'agenda') {
-      const result = await agenda.availability(sender, area.id, firstDay, lastDay);
-      return area.name + (result.available ? ' está disponível nesse período.' : ' tem ocupação nesse período.');
+      return await lookupAvailability(async () => {
+        const result = await agenda.availability(sender, area.id, firstDay, lastDay, { remember: true });
+        const period = firstDay === lastDay ? fullDate(firstDay) : fullDate(firstDay) + ' a ' + fullDate(lastDay);
+        return result.areaName + (result.available ? ' está disponível em ' : ' tem ocupação em ') + period + '.';
+      });
     }
     const entries = await agenda.listOccupancies(sender, area.id, firstDay, lastDay);
     const entry = entries.length === 1 && entries[0];
