@@ -54,6 +54,7 @@ app.use(express.json());
 // Arquivos de upload (imagens na VPS) - rota pública para leitura
 app.use('/uploads', express.static(UPLOAD_DIR));
 
+app.get('/areas/:id', require('./controllers/areaController').sharePage);
 app.use('/api/users', userRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/areas', areaRoutes);
