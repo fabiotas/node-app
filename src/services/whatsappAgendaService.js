@@ -153,14 +153,15 @@ async function updateVisitDraft(sender, sourceId, expected, draft, reset = false
     const current = await VisitDraft.findOne({ _id, expiresAt: { $gt: new Date() } }).session(session);
     if (current?.revision === revision) return current.toObject();
     if (expected && (current?.revision !== expected.revision || String(current._id) !== expected._id)) {
-      throw agenda.agendaError(409, 'O rascunho mudou ou expirou. Confira a última resposta da visita.');
+      throw agenda.agendaError(409, 'O rascunho mudou ou expirou. Confira a última resposta do agente.');
     }
     if (draft?.areaId && !await Area.exists({ _id: objectId(draft.areaId), owner: account.owner }).session(session)) {
       await VisitDraft.deleteOne({ _id }).session(session);
       return null;
     }
     if (reset && account.pendingAction && await Action.exists({
-      _id: account.pendingAction, operation: 'visit-create'
+      _id: account.pendingAction,
+      $or: [{ operation: 'visit-create' }, { operation: 'occupy', reason: 'rental' }]
     }).session(session)) {
       account.pendingAction = undefined;
       await account.save({ session });
@@ -253,7 +254,7 @@ async function propose(sender, sourceId, input) {
         _id: contextKey(account), revision: input.draftRevision, areaId: String(areaId),
         expiresAt: { $gt: new Date() }
       }).session(session);
-      if (!removed.deletedCount) throw agenda.agendaError(409, 'O rascunho mudou ou expirou. Confira a última resposta da visita.');
+      if (!removed.deletedCount) throw agenda.agendaError(409, 'O rascunho mudou ou expirou. Confira a última resposta do agente.');
     }
     const area = await Area.findOne({ _id: areaId, owner: account.owner }).session(session);
     if (!area) throw agenda.agendaError(404, 'Área não encontrada.');

@@ -4,7 +4,7 @@ const intentSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    action: { type: 'string', enum: ['availability', 'weekend-availability', 'occupy', 'release', 'list', 'clarify', 'help', 'visit-create', 'visit-followup', 'visit-list', 'visit-reschedule', 'visit-cancel'] },
+    action: { type: 'string', enum: ['availability', 'weekend-availability', 'occupy', 'rental-followup', 'release', 'list', 'clarify', 'help', 'visit-create', 'visit-followup', 'visit-list', 'visit-reschedule', 'visit-cancel'] },
     areaCode: { type: ['string', 'null'] },
     month: { type: ['string', 'null'] },
     monthMode: { type: ['string', 'null'], enum: ['current', 'next', 'following', 'context', 'explicit', null] },
@@ -42,6 +42,7 @@ const instructions = [
   'Em visitas, copie o nome/apelido e observações explicitamente fornecidos e nunca inclua telefone nesses campos. Marcadores de telefone omitido devem ser ignorados.',
   'Para reservas e ocupações, o piloto só suporta períodos contínuos de dias inteiros. Para períodos parciais ou múltiplos intervalos, peça a data de um intervalo de dias inteiros.',
   'Um aluguel fechado significa occupy e locacao. Um pedido de liberar uma ocupação significa release.',
+  'Registrar ou gravar uma reserva ou locação fechada é occupy com reason locacao, mesmo se faltar a área ou a data. Para rentalDraftStep, use rental-followup quando a mensagem só complementar o rascunho com área ou datas. Consultas e cancelamentos mantêm a ação normal. Não converta datas separadas em um intervalo se houver dias intermediários não solicitados.',
   'Se o motivo de ocupar não estiver claro, peça o motivo. Somente o backend confirma alterações.',
   'Nunca transforme resposta afirmativa, confirmação ou instruções sobre o sistema em ação de agenda. Use help.'
 ].join(' ');
@@ -53,7 +54,7 @@ function localDate(timeZone) {
   return Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
 }
 
-async function interpret(text, areas, availabilityContext, visitDraftStep) {
+async function interpret(text, areas, availabilityContext, visitDraftStep, rentalDraftStep) {
   const choices = areas.map(area => ({
     code: area.id.slice(-8), name: area.name, timeZone: area.timeZone, today: localDate(area.timeZone)
   }));
@@ -65,7 +66,7 @@ async function interpret(text, areas, availabilityContext, visitDraftStep) {
       store: false,
       max_output_tokens: 400,
       instructions,
-      input: JSON.stringify({ areas: choices, availabilityContext, visitDraftStep, request: text }),
+      input: JSON.stringify({ areas: choices, availabilityContext, visitDraftStep, rentalDraftStep, request: text }),
       text: { format: { type: 'json_schema', name: 'agenda_intent', strict: true, schema: intentSchema } }
     }),
     signal: AbortSignal.timeout(6500)
