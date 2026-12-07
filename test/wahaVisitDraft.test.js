@@ -30,4 +30,5 @@ test('handles short hours and strips phones while preserving the date', () => {
   assert.equal(visitFields(contact.text).day, '12-10');
   assert.equal(visitFields(contact.text).startTime, '20:00');
   assert.equal(visitFields('20', {}, true).startTime, '20:00');
+  assert.equal(visitFields('10/12 ou 12/12').day, 'ambiguous');
 });
