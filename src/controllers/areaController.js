@@ -1,3 +1,4 @@
+const { publicArea, sharingChanges, areaMetadata } = require('../services/areaSharing');
 const Area = require('../models/Area');
 const Booking = require('../models/Booking');
 const Visit = require('../models/Visit');
@@ -69,7 +70,7 @@ exports.getMyAreas = async (req, res) => {
     res.json({
       success: true,
       count: areas.length,
-      data: areas
+      data: areas.map(area => ({ ...area.toJSON(), whatsapp: area.whatsapp || null }))
     });
   } catch (error) {
     res.status(500).json({
@@ -85,7 +86,7 @@ exports.getMyAreas = async (req, res) => {
 // @access  Public
 exports.getAreaById = async (req, res) => {
   try {
-    const area = await Area.findById(req.params.id)
+    const area = await Area.findOne({ _id: req.params.id, ...publicArea })
       .populate('owner', 'name email');
     
     if (!area) {
@@ -125,7 +126,7 @@ exports.createArea = async (req, res) => {
       });
     }
 
-    const { name, description, address, bairro, nomeCidade, whatsapp, showWhatsapp, pricePerDay, maxGuests, amenities, images, specialPrices, shareImageIndex, faqs } = req.body;
+    const { name, description, address, bairro, nomeCidade, whatsapp, showWhatsapp, pricePerDay, maxGuests, amenities, images, specialPrices, faqs } = req.body;
 
     // Validar preços especiais se fornecidos
     if (specialPrices && Array.isArray(specialPrices)) {
@@ -164,22 +165,8 @@ exports.createArea = async (req, res) => {
       }
     }
 
-    // Validar shareImageIndex se fornecido
     const imageArray = images || [];
-    let validShareImageIndex = shareImageIndex !== undefined ? shareImageIndex : 0;
-    
-    if (validShareImageIndex < 0 || (imageArray.length > 0 && validShareImageIndex >= imageArray.length)) {
-      return res.status(400).json({
-        success: false,
-        message: 'shareImageIndex deve ser um índice válido do array images'
-      });
-    }
-
-    // Se não houver imagens, shareImageIndex deve ser 0 ou undefined
-    if (imageArray.length === 0) {
-      validShareImageIndex = 0;
-    }
-
+    const sharing = sharingChanges(req.body, null, imageArray);
     const area = await Area.create({
       name,
       description,
@@ -192,7 +179,7 @@ exports.createArea = async (req, res) => {
       maxGuests,
       amenities: amenities || [],
       images: imageArray,
-      shareImageIndex: validShareImageIndex,
+      ...sharing,
       specialPrices: specialPrices || [],
       faqs: faqs || [],
       owner: req.user._id,
@@ -205,6 +192,7 @@ exports.createArea = async (req, res) => {
       data: area
     });
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ success: false, message: error.message });
     res.status(500).json({
       success: false,
       message: 'Erro ao criar area',
@@ -245,10 +233,10 @@ exports.updateArea = async (req, res) => {
       });
     }
 
-    const { name, description, address, bairro, nomeCidade, whatsapp, showWhatsapp, pricePerDay, maxGuests, amenities, images, active, specialPrices, shareImageIndex, faqs } = req.body;
+    const { name, description, address, bairro, nomeCidade, whatsapp, showWhatsapp, pricePerDay, maxGuests, amenities, images, active, specialPrices, faqs } = req.body;
 
     // Debug: verificar o que está sendo recebido
-    console.log('Dados recebidos:', { bairro, nomeCidade, whatsapp, showWhatsapp, faqs });
+
 
     if (name !== undefined) area.name = name;
     if (description !== undefined) area.description = description;
@@ -266,32 +254,10 @@ exports.updateArea = async (req, res) => {
     if (pricePerDay !== undefined) area.pricePerDay = pricePerDay;
     if (maxGuests !== undefined) area.maxGuests = maxGuests;
     if (amenities) area.amenities = amenities;
-    if (images) {
-      area.images = images;
-      
-      // Validar shareImageIndex se fornecido
-      if (shareImageIndex !== undefined) {
-        if (shareImageIndex < 0 || (images.length > 0 && shareImageIndex >= images.length)) {
-          return res.status(400).json({
-            success: false,
-            message: 'shareImageIndex deve ser um índice válido do array images'
-          });
-        }
-        area.shareImageIndex = shareImageIndex;
-      } else if (images.length > 0 && area.shareImageIndex >= images.length) {
-        // Se o índice atual não for mais válido após atualizar as imagens, resetar para 0
-        area.shareImageIndex = 0;
-      }
-    } else if (shareImageIndex !== undefined) {
-      // Se apenas shareImageIndex foi fornecido, validar contra o array atual
-      const currentImages = area.images || [];
-      if (shareImageIndex < 0 || (currentImages.length > 0 && shareImageIndex >= currentImages.length)) {
-        return res.status(400).json({
-          success: false,
-          message: 'shareImageIndex deve ser um índice válido do array images'
-        });
-      }
-      area.shareImageIndex = shareImageIndex;
+    if (images !== undefined || req.body.shareImageIndex !== undefined || req.body.shareImage !== undefined) {
+      const gallery = images ?? area.images;
+      Object.assign(area, sharingChanges(req.body, area, gallery));
+      if (images !== undefined) area.images = gallery;
     }
     if (typeof active === 'boolean') area.active = active;
     
@@ -377,6 +343,7 @@ exports.updateArea = async (req, res) => {
       data: area
     });
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ success: false, message: error.message });
     if (error.kind === 'ObjectId') {
       return res.status(400).json({
         success: false,
@@ -802,5 +769,30 @@ exports.rejectArea = async (req, res) => {
       message: 'Erro ao reprovar area',
       error: error.message
     });
+  }
+};
+
+exports.sharePage = async (req, res) => {
+  const { id } = req.params;
+  if (!/^[a-f0-9]{24}$/i.test(id)) return res.sendStatus(404);
+  try {
+    const [area, response] = await Promise.all([
+      Area.findOne({ _id: id, ...publicArea }).select('name description images shareImageIndex customShareImage'),
+      fetch('http://frontend/index.html', { signal: AbortSignal.timeout(2000), redirect: 'error' })
+    ]);
+    if (!response.ok) return res.sendStatus(503);
+    const html = await response.text();
+    const origin = (process.env.FRONTEND_URL || 'https://areahub.com.br').split(',')[0].trim();
+    const canonical = new URL('/areas/' + id, origin).href;
+    const metadata = areaMetadata(area?.toJSON(), canonical);
+    for (const header of ['Content-Security-Policy', 'X-Frame-Options', 'X-Content-Type-Options', 'Referrer-Policy']) {
+      const value = response.headers.get(header);
+      if (value) res.set(header, value);
+    }
+    res.set('Cache-Control', 'no-store');
+    return res.status(area ? 200 : 404).type('html').send(html.replace('</head>', () => metadata + '\n</head>'));
+  } catch (error) {
+    console.error('Falha na prévia pública da área:', error.name);
+    return res.sendStatus(503);
   }
 };
