@@ -57,6 +57,7 @@ app.use('/uploads', express.static(UPLOAD_DIR));
 app.use('/api/users', userRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/areas', areaRoutes);
+app.use('/api/visits', require('./routes/visitRoutes'));
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/admin', adminRoutes);
