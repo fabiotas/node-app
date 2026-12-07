@@ -2,6 +2,7 @@ const agenda = require('../services/agendaService');
 const Booking = require('../models/Booking');
 const Area = require('../models/Area');
 const Guest = require('../models/Guest');
+const Occupancy = require('../models/Occupancy');
 const { validationResult } = require('express-validator');
 const { populateGuest, populateGuests } = require('../utils/bookingUtils');
 
@@ -59,6 +60,25 @@ exports.getBookingsForMyAreas = async (req, res) => {
     });
   }
 };
+
+exports.getCalendarRentalsForMyAreas = async (req, res) => {
+  try {
+    const data = await Occupancy.aggregate([
+      { $match: { reason: 'rental', releasedAt: null } },
+      { $lookup: { from: Area.collection.name, localField: 'area', foreignField: '_id', as: 'managedArea' } },
+      { $unwind: '$managedArea' },
+      { $match: { 'managedArea.owner': req.user._id } },
+      { $sort: { createdAt: -1, _id: -1 } },
+      { $project: { areaName: '$managedArea.name', firstDay: 1, lastDay: 1, renterPhone: 1 } }
+    ]);
+    res.set('Cache-Control', 'private, no-store');
+    res.json({ success: true, data });
+  } catch (error) {
+    console.error('Falha ao listar locações da agenda:', error.name);
+    res.status(500).json({ success: false, message: 'Não foi possível carregar as locações da agenda.' });
+  }
+};
+
 
 // @desc    Obter reservas de uma area especifica
 // @route   GET /api/bookings/area/:areaId
