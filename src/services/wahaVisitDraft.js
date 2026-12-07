@@ -15,6 +15,7 @@ const cancelDraft = /^(?:cancelar|cancela|desistir)(?: (?:o )?rascunho(?: da vis
 const correctionTime = /^(?:as\s+)?(\d{1,2})$/;
 
 function visitFields(text, intent = {}, hourOnly = false) {
+  const dates = [...text.matchAll(new RegExp(datePattern, 'g')), ...text.matchAll(new RegExp(isoPattern, 'g'))];
   const date = datePattern.exec(text);
   const rawDay = date
     ? [date[3], date[2].padStart(2, '0'), date[1].padStart(2, '0')].filter(Boolean).join('-')
@@ -23,7 +24,7 @@ function visitFields(text, intent = {}, hourOnly = false) {
     match[1].padStart(2, '0') + ':' + (match[2] || match[3] || '00'));
   const hour = hourOnly && correctionTime.exec(text);
   return {
-    day: rawDay || intent.visitDay || intent.firstDay,
+    day: dates.length > 1 ? 'ambiguous' : rawDay || intent.visitDay || intent.firstDay,
     startTime: times[0] || (hour && hour[1].padStart(2, '0') + ':00') || intent.startTime,
     endTime: times[1] || intent.endTime,
     durationMinutes: intent.durationMinutes,
@@ -116,6 +117,7 @@ async function update({ sender, id, areas, contact, clean, draft, intent, fresh 
     const validTime = /^([01]\d|2[0-3]):[0-5]\d$/;
     const start = validTime.test(data.startTime || '') ? data.startTime : undefined;
     resolved = data.day ? scheduleDay(data.day, start, area.timeZone) : {};
+    if (resolved.date) data.day = resolved.date;
     if (resolved.past) {
       data.step = 'correction';
       data.correction = resolved.correction;
@@ -124,7 +126,8 @@ async function update({ sender, id, areas, contact, clean, draft, intent, fresh 
         : 'Qual é a data correta?');
     } else if (!resolved.date) {
       data.step = 'day';
-      prompt = data.day ? 'Essa data não é válida. Qual é a data da visita?' : 'Qual é a data da visita em ' + area.name + '?';
+      prompt = data.day === 'ambiguous' ? 'Qual das datas você quer usar para a visita?'
+        : data.day ? 'Essa data não é válida. Qual é a data da visita?' : 'Qual é a data da visita em ' + area.name + '?';
     } else if (!start || resolved.pastTime) {
       data.step = 'time';
       data.startTime = undefined;
