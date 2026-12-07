@@ -5,6 +5,7 @@ const Area = require('../models/Area');
 const Occupancy = require('../models/Occupancy');
 const AvailabilityContext = require('../models/WhatsAppAvailabilityContext');
 const Account = require('../models/WhatsAppAccount');
+const VisitDraft = require('../models/WhatsAppVisitDraft');
 const Action = require('../models/WhatsAppAction');
 const visits = require('./visitService');
 const weekends = require('./weekendAvailability');
@@ -63,13 +64,18 @@ async function createChallenge(owner) {
 }
 
 async function revoke(owner) {
-  await Account.updateOne({ owner }, {
-    $unset: {
-      phone: 1, verifiedAt: 1, linkedByMessageId: 1,
-      challengeHash: 1, challengeExpiresAt: 1, pendingAction: 1
-    }
+  await VisitDraft.init();
+  await mongoose.connection.transaction(async session => {
+    await Account.updateOne({ owner }, {
+      $unset: {
+        phone: 1, verifiedAt: 1, linkedByMessageId: 1,
+        challengeHash: 1, challengeExpiresAt: 1, pendingAction: 1
+      }
+    }, { session });
+    await VisitDraft.deleteMany({ owner }).session(session);
   });
 }
+
 
 function ineligibleSender() {
   return Object.assign(agenda.agendaError(403, 'A conta precisa estar ativa, aprovada e administrar uma área.'), {
@@ -88,7 +94,7 @@ async function link(sender, id, code) {
   if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{24}$/.test(code)) {
     throw agenda.agendaError(400, 'Código de vinculação inválido.');
   }
-  await Account.init();
+  await Promise.all([Account.init(), VisitDraft.init()]);
   try {
     return await mongoose.connection.transaction(async session => {
       const alreadyLinked = await Account.findOne({ phone, linkedByMessageId: origin }).session(session);
@@ -104,6 +110,7 @@ async function link(sender, id, code) {
       }, { new: true, session });
       if (!account) throw agenda.agendaError(404, 'Código inválido, usado ou expirado. Gere outro no perfil.');
       await eligibleOwner(account.owner, session);
+      await VisitDraft.deleteMany({ owner: account.owner }).session(session);
       return { linked: true };
     });
   } catch (error) {
@@ -131,6 +138,43 @@ async function listAreas(sender) {
 function contextKey(account) {
   return hash([account.id, account.verifiedAt.toISOString(), account.linkedByMessageId].join(':'));
 }
+
+async function visitDraft(sender) {
+  const account = await linkedAccount(sender);
+  return VisitDraft.findOne({ _id: contextKey(account), expiresAt: { $gt: new Date() } }).lean();
+}
+
+async function updateVisitDraft(sender, sourceId, expected, draft, reset = false) {
+  await VisitDraft.init();
+  const revision = messageId(sourceId);
+  return mongoose.connection.transaction(async session => {
+    const account = await linkedAccount(sender, session, true);
+    const _id = contextKey(account);
+    const current = await VisitDraft.findOne({ _id, expiresAt: { $gt: new Date() } }).session(session);
+    if (current?.revision === revision) return current.toObject();
+    if (expected && (current?.revision !== expected.revision || String(current._id) !== expected._id)) {
+      throw agenda.agendaError(409, 'O rascunho mudou ou expirou. Confira a última resposta da visita.');
+    }
+    if (draft?.areaId && !await Area.exists({ _id: objectId(draft.areaId), owner: account.owner }).session(session)) {
+      await VisitDraft.deleteOne({ _id }).session(session);
+      return null;
+    }
+    if (reset && account.pendingAction && await Action.exists({
+      _id: account.pendingAction, operation: 'visit-create'
+    }).session(session)) {
+      account.pendingAction = undefined;
+      await account.save({ session });
+    }
+    if (!draft) {
+      await VisitDraft.deleteOne({ _id }).session(session);
+      return null;
+    }
+    return VisitDraft.findOneAndReplace({ _id }, {
+      ...draft, _id, owner: account.owner, revision, expiresAt: new Date(Date.now() + ACTION_MS)
+    }, { upsert: true, new: true, session, runValidators: true }).lean();
+  });
+}
+
 
 async function rememberAvailability(account, area, month, kind) {
   await AvailabilityContext.findByIdAndUpdate(contextKey(account), {
@@ -203,6 +247,13 @@ async function propose(sender, sourceId, input) {
     }
     if (await Action.exists({ confirmationMessageId: sourceMessageId }).session(session)) {
       throw agenda.agendaError(409, 'Esta mensagem já foi processada.');
+    }
+    if (input.draftRevision) {
+      const removed = await VisitDraft.deleteOne({
+        _id: contextKey(account), revision: input.draftRevision, areaId: String(areaId),
+        expiresAt: { $gt: new Date() }
+      }).session(session);
+      if (!removed.deletedCount) throw agenda.agendaError(409, 'O rascunho mudou ou expirou. Confira a última resposta da visita.');
     }
     const area = await Area.findOne({ _id: areaId, owner: account.owner }).session(session);
     if (!area) throw agenda.agendaError(404, 'Área não encontrada.');
@@ -316,5 +367,5 @@ async function listVisits(sender, filter) {
 }
 
 module.exports = {
-  profile, createChallenge, revoke, link, listAreas, availability, availabilityContext, weekendAvailability, listOccupancies, listVisits, pending, propose, confirm
+  profile, createChallenge, revoke, link, listAreas, availability, availabilityContext, weekendAvailability, listOccupancies, listVisits, visitDraft, updateVisitDraft, pending, propose, confirm
 };

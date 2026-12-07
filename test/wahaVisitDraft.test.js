@@ -1,0 +1,33 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { scheduleDay, visitFields } = require('../src/services/wahaVisitDraft');
+const { contactFrom } = require('../src/services/wahaVisitAdapter');
+
+const timeZone = 'America/Sao_Paulo';
+
+test('keeps the explicit year and identifies the time in the reported reply', () => {
+  const fields = visitFields('10/12/2016 as 20 hrs', { firstDay: '2026-12-10' });
+  assert.equal(fields.day, '2016-12-10');
+  assert.equal(fields.startTime, '20:00');
+  assert.deepEqual(scheduleDay(fields.day, fields.startTime, timeZone, new Date('2026-12-07T19:00Z')), {
+    past: '2016-12-10', correction: '2026-12-10'
+  });
+});
+
+test('chooses the next local occurrence without rolling over early at UTC midnight', () => {
+  const date = new Date('2027-01-01T01:00Z');
+  assert.deepEqual(scheduleDay('12-31', '23:30', timeZone, date), { date: '2026-12-31' });
+  assert.deepEqual(scheduleDay('12-30', null, timeZone, date), { date: '2027-12-30' });
+  assert.deepEqual(scheduleDay('12-31', '21:30', timeZone, date), { date: '2026-12-31', pastTime: true });
+  assert.deepEqual(scheduleDay('02-30', null, timeZone, date), {});
+  assert.deepEqual(scheduleDay('02-29', null, timeZone, date), { date: '2028-02-29' });
+});
+
+test('handles short hours and strips phones while preserving the date', () => {
+  const contact = contactFrom('10/12 às 20h, WhatsApp (19) 99999-1234');
+  assert.equal(contact.phone, '(19) 99999-1234');
+  assert.doesNotMatch(contact.text, /99999/);
+  assert.equal(visitFields(contact.text).day, '12-10');
+  assert.equal(visitFields(contact.text).startTime, '20:00');
+  assert.equal(visitFields('20', {}, true).startTime, '20:00');
+});

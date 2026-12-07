@@ -4,10 +4,11 @@ const intentSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    action: { type: 'string', enum: ['availability', 'weekend-availability', 'occupy', 'release', 'list', 'clarify', 'help', 'visit-create', 'visit-list', 'visit-reschedule', 'visit-cancel'] },
+    action: { type: 'string', enum: ['availability', 'weekend-availability', 'occupy', 'release', 'list', 'clarify', 'help', 'visit-create', 'visit-followup', 'visit-list', 'visit-reschedule', 'visit-cancel'] },
     areaCode: { type: ['string', 'null'] },
     month: { type: ['string', 'null'] },
     monthMode: { type: ['string', 'null'], enum: ['current', 'next', 'following', 'context', 'explicit', null] },
+    visitDay: { type: ['string', 'null'] },
     firstDay: { type: ['string', 'null'] },
     lastDay: { type: ['string', 'null'] },
     reason: { type: ['string', 'null'], enum: ['locacao', 'manutencao', 'particular', null] },
@@ -21,7 +22,7 @@ const intentSchema = {
     visitCode: { type: ['string', 'null'] },
     clarify: { type: ['string', 'null'], enum: ['area', 'date', 'reason', null] }
   },
-  required: ['action', 'areaCode', 'month', 'monthMode', 'firstDay', 'lastDay', 'reason', 'clarify', 'startTime', 'endTime', 'durationMinutes', 'visitorName', 'visitNotes', 'referenceDate', 'referenceTime', 'visitCode']
+  required: ['action', 'areaCode', 'month', 'monthMode', 'visitDay', 'firstDay', 'lastDay', 'reason', 'clarify', 'startTime', 'endTime', 'durationMinutes', 'visitorName', 'visitNotes', 'referenceDate', 'referenceTime', 'visitCode']
 };
 
 const instructions = [
@@ -34,6 +35,8 @@ const instructions = [
   'A área e o período explicitamente solicitados sempre prevalecem. Se a pessoa disser o nome de uma área que não consta da lista, use clarify area.',
   'Para um único dia, repita a mesma data em firstDay e lastDay. Para intervalo inclua o último dia.',
   'Quando disser visita, agendar, consultar, cancelar ou reagendar uma visita, use visit-create, visit-list, visit-cancel ou visit-reschedule.',
+  'Classifique Tenho uma visita pro dia como visit-create mesmo quando faltam dados. Se visitDraftStep estiver presente, use visit-followup para detalhes ou correções que completam o pedido em andamento. Um novo pedido explícito de criação usa visit-create. Consultas continuam com a ação de consulta.',
+  'Para visit-create e visit-followup, use visitDay com MM-DD se o ano não foi informado, AAAA-MM-DD se informado, today para hoje e tomorrow para amanhã. Nunca invente ou corrija um ano explícito. Sem data, envie null.',
   'Visitas usam horários HH:MM. Em criação/reagendamento, firstDay e startTime são a data e horário novos. Use endTime ou durationMinutes apenas se informados.',
   'Use referenceDate, referenceTime e visitCode para identificar uma visita existente, apenas quando informados. Para consultar visitas informe referenceDate se o usuário especificar um dia.',
   'Em visitas, copie o nome/apelido e observações explicitamente fornecidos e nunca inclua telefone nesses campos. Marcadores de telefone omitido devem ser ignorados.',
@@ -50,7 +53,7 @@ function localDate(timeZone) {
   return Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
 }
 
-async function interpret(text, areas, availabilityContext) {
+async function interpret(text, areas, availabilityContext, visitDraftStep) {
   const choices = areas.map(area => ({
     code: area.id.slice(-8), name: area.name, timeZone: area.timeZone, today: localDate(area.timeZone)
   }));
@@ -62,7 +65,7 @@ async function interpret(text, areas, availabilityContext) {
       store: false,
       max_output_tokens: 400,
       instructions,
-      input: JSON.stringify({ areas: choices, availabilityContext, request: text }),
+      input: JSON.stringify({ areas: choices, availabilityContext, visitDraftStep, request: text }),
       text: { format: { type: 'json_schema', name: 'agenda_intent', strict: true, schema: intentSchema } }
     }),
     signal: AbortSignal.timeout(6500)
