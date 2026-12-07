@@ -128,7 +128,9 @@ async function continueDraft(input) {
     return 'O contato é obrigatório para registrar a locação. ' + phonePrompt;
   }
   const includesPhone = /^(?:(?:o )?(?:telefone|whatsapp|contato|numero)(?: e)?\s*:?\s*)?(?:\[telefone omitido\][\s,;/.+-]*)+$/;
-  if (includesPhone.test(clean)) return update(input);
+  if (includesPhone.test(clean) || (draft.step === 'phone' && (input.contact.phone || input.contact.ambiguous))) {
+    return update(input);
+  }
   if (draft.step === 'phone' && /^[\d (),.\-+]+$/.test(clean)) {
     return 'Informe um telefone válido, com DDD.';
   }

@@ -1,8 +1,9 @@
 const agenda = require('./whatsappAgendaService');
 const { missingPhoneWarning } = require('./visitService');
 
-const phonePattern = /(?<![\d+])(?:(?:\+?55[ .-]*)?(?:\(\d{2}\)|\d{2})[ .-]*\d{4,5}[ .-]*\d{4}|\+?[1-9]\d{7,14}|\+\d{1,3}(?:[ .-]+\d{2,5}){2,4})(?!\d)/g;
+const phonePattern = /(?<![\d+])(?:(?:\+?55[ .-]*|0[ .-]*)?(?:\(\d{2}\)|\d{2})[ .-]*\d{4,5}[ .-]*\d{4}|\+?[1-9]\d{7,14}|\+\d{1,3}(?:[ .-]+\d{2,5}){2,4})(?!\d)/g;
 const spokenDigits = /\b(?:(?:zero|um|uma|dois|duas|três|tres|quatro|cinco|seis|sete|oito|nove)[ ,.-]+){4,}(?:zero|um|uma|dois|duas|três|tres|quatro|cinco|seis|sete|oito|nove)\b/gi;
+const digitWords = { zero: '0', um: '1', uma: '1', dois: '2', duas: '2', 'três': '3', tres: '3', quatro: '4', cinco: '5', seis: '6', sete: '7', oito: '8', nove: '9' };
 const isoDay = /^\d{4}-\d{2}-\d{2}$/;
 
 function contactFrom(text) {
@@ -12,7 +13,11 @@ function contactFrom(text) {
     if (phone.length === 8 && /c[oó]digo\s*(?:da visita\s*)?:?\s*$/i.test(before)) return phone;
     phones.add(phone);
     return '[telefone omitido]';
-  }).replace(spokenDigits, '[telefone omitido]');
+  }).replace(spokenDigits, phrase => {
+    const digits = phrase.toLowerCase().match(/\p{L}+/gu).map(word => digitWords[word]).join('');
+    if (digits.length >= 10 && digits.length <= 13) phones.add(digits);
+    return '[telefone omitido]';
+  });
   return { phone: phones.size === 1 ? phones.values().next().value : null, ambiguous: phones.size > 1, text: sanitized };
 }
 
