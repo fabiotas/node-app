@@ -103,6 +103,7 @@ const areaSchema = new mongoose.Schema({
     type: String,
     trim: true
   }],
+  customShareImage: { type: String, default: null },
   shareImageIndex: {
     type: Number,
     default: 0,
@@ -199,7 +200,8 @@ areaSchema.methods.toJSON = function() {
     amenities: obj.amenities || [],
     images: images,
     shareImageIndex: validShareImageIndex,
-    shareImage: validShareImageIndex !== null ? images[validShareImageIndex] : null, // URL da imagem de compartilhamento
+    customShareImage: obj.customShareImage || null,
+    shareImage: obj.customShareImage || (validShareImageIndex !== null ? images[validShareImageIndex] : null),
     owner: obj.owner,
     timeZone: obj.timeZone,
     showWhatsapp: obj.showWhatsapp !== undefined ? obj.showWhatsapp : false,
