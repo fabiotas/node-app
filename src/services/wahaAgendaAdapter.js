@@ -125,7 +125,11 @@ async function reply({ sender, id, text, audio = false }) {
         if (intent.clarify === 'date') return 'De qual mês você quer ver os finais de semana?';
         const area = ownedArea(areas, intent.areaCode, context);
         if (!area) return askArea();
-        return await lookupAvailability(() => agenda.weekendAvailability(sender, area.id, intent, context));
+        const relativeMonth = clean.match(/\b(neste mes|nesse mes|este mes|esse mes|mes que vem|proximo mes)\b/);
+        const monthMode = relativeMonth
+          ? (/mes que vem|proximo mes/.test(relativeMonth[0]) ? 'next' : 'current')
+          : intent.monthMode;
+        return await lookupAvailability(() => agenda.weekendAvailability(sender, area.id, { ...intent, monthMode }, context));
       }
       if (intent.clarify === 'area') return 'Qual área você quer consultar ou alterar? Envie o nome completo.\n' + list();
       if (intent.clarify === 'reason') return 'Qual é o motivo da ocupação: locação, manutenção ou uso particular? Reenvie o pedido completo.';
