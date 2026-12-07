@@ -43,9 +43,12 @@ function summarize(action) {
 
 async function update({ sender, id, areas, clean, draft, intent = {}, fresh = false }) {
   const previous = fresh || draft?.kind !== 'rental' ? {} : draft;
-  const named = areas.filter(area => clean === cleanName(area.name) || clean.includes(' na ' + cleanName(area.name)) ||
-    (intent.areaCode && area.id.endsWith(String(intent.areaCode).toLowerCase())));
-  const area = named.length === 1 ? named[0] : named.length === 0 && !intent.areaCode && intent.clarify !== 'area'
+  const literal = ' ' + clean.replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+  const named = areas.filter(area => {
+    const name = cleanName(area.name).replace(/[^a-z0-9]+/g, ' ').trim();
+    return literal.includes(' ' + area.id.slice(-8) + ' ') || (name && literal.includes(' ' + name + ' '));
+  });
+  const area = named.length === 1 ? named[0] : named.length === 0 && intent.clarify !== 'area'
     ? areas.find(item => item.id === previous.areaId) || (areas.length === 1 ? areas[0] : null) : null;
   const data = { kind: 'rental', areaId: area?.id, firstDay: previous.firstDay, lastDay: previous.lastDay, dateExpression: previous.dateExpression };
   const rawDates = [...clean.matchAll(/\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{4})?)\b/g)];
