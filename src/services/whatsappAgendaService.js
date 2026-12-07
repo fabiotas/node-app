@@ -220,10 +220,20 @@ async function weekendAvailability(sender, areaId, intent, context) {
   return weekends.weekendReply(area.name, month, groups);
 }
 
+function requireRenterPhone(value) {
+  const digits = typeof value === 'string' ? value.replace(/\D/g, '') : '';
+  if (!digits || (!value.startsWith('+') && !/^(?:55)?[1-9]\d{9,10}$/.test(digits))) {
+    throw agenda.agendaError(400, 'Informe o telefone ou WhatsApp de quem está alugando, com DDD.');
+  }
+  return visits.phoneNumber(value);
+}
+
+
 function present(action) {
   return {
     id: action.id, areaId: action.area, areaName: action.areaName, timeZone: action.timeZone,
     operation: action.operation, firstDay: action.firstDay, lastDay: action.lastDay, reason: action.reason,
+    renterPhone: action.renterPhone,
     visit: action.operation.startsWith('visit-') ? action.visit.toObject() : undefined,
     expiresAt: action.expiresAt, appliedAt: action.appliedAt || null
   };
@@ -268,6 +278,7 @@ async function propose(sender, sourceId, input) {
       }
       await agenda.assertNoVisitConflict(area, range, session);
       details = { firstDay: input.firstDay, lastDay: input.lastDay, reason: input.reason };
+      if (input.reason === 'rental') details.renterPhone = requireRenterPhone(input.renterPhone);
     } else if (input.operation === 'release') {
       const entry = await Occupancy.findOne({
         _id: objectId(input.entryId), area: area._id, releasedAt: null
@@ -339,6 +350,9 @@ async function confirm(sender, id, actionId) {
         throw agenda.agendaError(409, 'A área mudou. Envie um novo pedido.');
       }
       if (action.operation === 'occupy') {
+        if (action.reason === 'rental' && !action.renterPhone) {
+          throw agenda.agendaError(409, 'Esta locação está sem contato. Envie um novo pedido com o telefone de quem está alugando.');
+        }
         const entry = await agenda.occupy(area, account.owner, action, session);
         action.entry = entry._id;
       } else if (action.operation === 'release') {
@@ -368,5 +382,5 @@ async function listVisits(sender, filter) {
 }
 
 module.exports = {
-  profile, createChallenge, revoke, link, listAreas, availability, availabilityContext, weekendAvailability, listOccupancies, listVisits, visitDraft, updateVisitDraft, pending, propose, confirm
+  profile, createChallenge, revoke, link, listAreas, availability, availabilityContext, weekendAvailability, listOccupancies, listVisits, visitDraft, updateVisitDraft, requireRenterPhone, pending, propose, confirm
 };

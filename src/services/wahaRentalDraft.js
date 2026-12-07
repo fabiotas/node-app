@@ -1,4 +1,5 @@
 const agenda = require('./whatsappAgendaService');
+const phonePrompt = 'Qual é o telefone ou WhatsApp de quem está alugando? Envie o número com DDD.';
 const { civilDate } = require('./agendaService');
 const { civilToday, fullDate } = require('./weekendAvailability');
 
@@ -38,10 +39,10 @@ function summarize(action) {
   const end = fullDate(action.lastDay);
   const period = start === end ? start : start + ' a ' + end;
   return 'Confirma registrar a locação em ' + action.areaName + ' de ' + period +
-    ', por dia inteiro?\nDigite CONFIRMAR ' + action.id + ' para gravar. O pedido expira em 15 minutos.';
+    ', por dia inteiro?\nContato de quem está alugando: ' + action.renterPhone + '\nDigite CONFIRMAR ' + action.id + ' para gravar. O pedido expira em 15 minutos.';
 }
 
-async function update({ sender, id, areas, clean, draft, intent = {}, fresh = false }) {
+async function update({ sender, id, areas, clean, draft, contact = {}, intent = {}, fresh = false }) {
   const previous = fresh || draft?.kind !== 'rental' ? {} : draft;
   const literal = ' ' + clean.replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
   const named = areas.filter(area => {
@@ -51,6 +52,20 @@ async function update({ sender, id, areas, clean, draft, intent = {}, fresh = fa
   const area = named.length === 1 ? named[0] : named.length === 0 && intent.clarify !== 'area'
     ? areas.find(item => item.id === previous.areaId) || (areas.length === 1 ? areas[0] : null) : null;
   const data = { kind: 'rental', areaId: area?.id, firstDay: previous.firstDay, lastDay: previous.lastDay, dateExpression: previous.dateExpression };
+  data.phone = previous.phone;
+  let contactError;
+  if (contact.ambiguous) {
+    data.phone = undefined;
+    contactError = 'Envie apenas um telefone de quem está alugando, com DDD.';
+  } else if (contact.phone) {
+    try {
+      data.phone = agenda.requireRenterPhone(contact.phone);
+    } catch (error) {
+      if (!error.status) throw error;
+      data.phone = undefined;
+      contactError = 'Informe um telefone válido, com DDD.';
+    }
+  }
   const rawDates = [...clean.matchAll(/\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{4})?)\b/g)];
   const dateText = monthlyDays.exec(clean + ' ')?.[0] || (rawDates.length
     ? clean.slice(rawDates[0].index, rawDates.at(-1).index + rawDates.at(-1)[0].length).slice(0, 140)
@@ -89,12 +104,16 @@ async function update({ sender, id, areas, clean, draft, intent = {}, fresh = fa
       }
     }
   }
+  if (!prompt && !data.phone) {
+    data.step = 'phone';
+    prompt = contactError || phonePrompt;
+  }
   if (!prompt) data.step = 'summary';
   const saved = await agenda.updateVisitDraft(sender, id, draft, data, fresh);
   if (!saved) return 'A área não está mais disponível na sua conta.';
   if (prompt) return prompt;
   return summarize(await agenda.propose(sender, id, {
-    ...data, operation: 'occupy', reason: 'rental', draftRevision: saved.revision
+    ...data, operation: 'occupy', reason: 'rental', renterPhone: saved.phone, draftRevision: saved.revision
   }));
 }
 
@@ -104,6 +123,14 @@ async function continueDraft(input) {
   if (cancelDraft.test(clean)) {
     await agenda.updateVisitDraft(sender, id, draft, null, true);
     return 'Rascunho da locação descartado.';
+  }
+  if (draft.step === 'phone' && /\b(?:sem (?:o )?(?:telefone|numero|contato|whatsapp)|nao (?:tenho|sei))\b/.test(clean)) {
+    return 'O contato é obrigatório para registrar a locação. ' + phonePrompt;
+  }
+  const includesPhone = /^(?:(?:o )?(?:telefone|whatsapp|contato|numero)(?: e)?\s*:?\s*)?(?:\[telefone omitido\][\s,;/.+-]*)+$/;
+  if (includesPhone.test(clean)) return update(input);
+  if (draft.step === 'phone' && /^[\d (),.\-+]+$/.test(clean)) {
+    return 'Informe um telefone válido, com DDD.';
   }
   if (datesOnly.test(clean) || monthlyDays.exec(clean + ' ')?.[0].trim() === clean || areas.some(area => clean === cleanName(area.name))) {
     return update(input);

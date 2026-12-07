@@ -38,6 +38,7 @@ test('continues a rental with the area only and requires a typed confirmation', 
     assert.equal(proposal.areaId, areaId);
     assert.equal(proposal.draftRevision, id);
     assert.equal(proposal.reason, 'rental');
+    assert.equal(proposal.renterPhone, '+5519987654321');
     draft = null;
     pending = { ...proposal, id: areaId, areaName: 'Boa Vista' };
     return pending;
@@ -45,7 +46,13 @@ test('continues a rental with the area only and requires a typed confirmation', 
   const confirm = t.mock.method(agenda, 'confirm', async () => pending);
   const send = (id, text, audio = false) => reply({ sender: '+5519999991234', id, text, audio });
   assert.match(await send('first', 'Quero registrar uma reserva de 19/12/2099 a 20/12/2099'), /Em qual área/);
-  assert.match(await send('second', 'Boa Vista'), /19\/12\/2099 a 20\/12\/2099/);
+  assert.match(await send('second', 'Boa Vista'), /telefone ou WhatsApp/);
+  assert.match(await send('missing', 'sem telefone'), /contato é obrigatório/);
+  assert.match(await send('invalid', '12345678'), /com DDD/);
+  assert.equal(agenda.propose.mock.callCount(), 0);
+  const summary = await send('contact', '(19) 98765-4321');
+  assert.match(summary, /19\/12\/2099 a 20\/12\/2099/);
+  assert.match(summary, /\+5519987654321/);
   assert.match(await send('third', 'Sim'), /Digite CONFIRMAR/);
   assert.match(await send('fourth', 'CONFIRMAR ' + areaId, true), /Digite CONFIRMAR/);
   assert.equal(confirm.mock.callCount(), 0);
