@@ -10,6 +10,7 @@ const reasons = { locacao: 'rental', manutencao: 'maintenance', particular: 'per
 const help = [
   'Comandos da agenda do ÁreaHub:',
   'ÁREAS',
+  'FOTO CODIGO AAAA-MM-DD [AAAA-MM-DD] para gerar um cartão de disponibilidade.',
   'VISITAS ou descreva a visita, por exemplo: Agende uma visita amanhã às 14h para Ana.',
   'AGENDA CODIGO AAAA-MM-DD [AAAA-MM-DD]',
   'OCUPAR CODIGO AAAA-MM-DD [AAAA-MM-DD] locação|manutenção|particular',
@@ -112,6 +113,12 @@ async function reply({ sender, id, text, audio = false }) {
       if (action.operation === 'occupy' && action.reason === 'rental') return 'Locação registrada na agenda do ÁreaHub.';
       return action.operation === 'release' ? 'Ocupação liberada na agenda do ÁreaHub.' : 'Período ocupado na agenda do ÁreaHub.';
     }
+    if (command === 'foto' && areaCodePattern.test(args[0] || '') && date(args[1]) &&
+        (args.length === 2 || (args.length === 3 && date(args[2])))) {
+      const area = ownedArea(areas, args[0]);
+      if (!area) return askArea();
+      return await lookupAvailability(() => agenda.shareAvailability(sender, area.id, args[1], args[2] || args[1]));
+    }
     if (!['agenda', 'ocupar', 'liberar'].includes(command) || !areaCodePattern.test(args[0] || '') || !date(args[1])) {
 
       const datesRequested = dateFollowup.test(clean);
@@ -156,6 +163,17 @@ async function reply({ sender, id, text, audio = false }) {
       }
       if (intent.action.startsWith('visit-')) return handleVisit({ sender, id, intent, areas, contact });
       if (intent.action === 'list') return list();
+      if (intent.action === 'share-image') {
+        const namedAreas = areas.filter(item => clean.includes(normalize(item.name)) ||
+          clean.split(/\s+/).includes(item.id.slice(-8)));
+        const requestedArea = areas.length === 1 ? ownedArea(areas, intent.areaCode) :
+          namedAreas.length === 1 ? namedAreas[0] : null;
+        if (intent.clarify === 'area' || !requestedArea) return askArea();
+        if (intent.clarify === 'date' || !date(intent.firstDay)) return 'Para qual data ou período você quer a imagem de ' + requestedArea.name + '?';
+        return await lookupAvailability(() => agenda.shareAvailability(
+          sender, requestedArea.id, intent.firstDay, date(intent.lastDay) ? intent.lastDay : intent.firstDay
+        ));
+      }
       if (intent.action === 'weekend-availability') {
         if (intent.clarify === 'area') return askArea();
         if (intent.clarify === 'date') return 'De qual mês você quer ver os finais de semana?';

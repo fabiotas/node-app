@@ -96,16 +96,26 @@ router.post('/', express.raw({ type: 'application/json', limit: '512kb' }), asyn
     if (await Receipt.exists({ _id: id })) return res.status(204).end();
     const sender = await resolveSender(payload.from, WAHA_SESSION);
     if (!sender) return res.status(204).end();
-    const text = audio
+    const result = audio
       ? await audioReply(payload, sender, WAHA_SESSION, id)
       : await reply({ sender, text: payload.body, id });
-    if (!text || (!audio && !await claimReceipt(id))) return res.status(204).end();
+    if (!result || (!audio && !await claimReceipt(id))) return res.status(204).end();
 
     try {
-      const sent = await waha('/api/sendText', {
-        chatId: payload.from, session: WAHA_SESSION, text
-      });
-      if (!sent.ok) console.error('WAHA rejected reply:', sent.status);
+      const target = { chatId: payload.from, session: WAHA_SESSION };
+      const isImage = Buffer.isBuffer(result.image);
+      const sent = isImage
+        ? await waha('/api/sendImage', {
+          ...target, file: { mimetype: 'image/jpeg', filename: 'disponibilidade-areahub.jpg', data: result.image.toString('base64') },
+          caption: result.caption
+        })
+        : await waha('/api/sendText', { ...target, text: result });
+      if (!sent.ok) {
+        console.error('WAHA rejected reply:', sent.status);
+        if (isImage && sent.status >= 400 && sent.status < 500) {
+          await waha('/api/sendText', { ...target, text: 'O WhatsApp recusou o envio da imagem.\n' + result.caption });
+        }
+      }
     } catch (error) {
       // A timeout does not establish whether WAHA sent the message. Avoid duplicate replies.
       console.error('WAHA reply outcome unknown:', error.name);

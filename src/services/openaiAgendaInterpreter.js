@@ -4,7 +4,7 @@ const intentSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    action: { type: 'string', enum: ['availability', 'weekend-availability', 'occupy', 'rental-followup', 'release', 'list', 'clarify', 'help', 'visit-create', 'visit-followup', 'visit-list', 'visit-reschedule', 'visit-cancel'] },
+    action: { type: 'string', enum: ['availability', 'weekend-availability', 'share-image', 'occupy', 'rental-followup', 'release', 'list', 'clarify', 'help', 'visit-create', 'visit-followup', 'visit-list', 'visit-reschedule', 'visit-cancel'] },
     areaCode: { type: ['string', 'null'] },
     month: { type: ['string', 'null'] },
     monthMode: { type: ['string', 'null'], enum: ['current', 'next', 'following', 'context', 'explicit', null] },
@@ -29,6 +29,7 @@ const instructions = [
   'Classifique pedidos do proprietário na agenda em português. Use somente as áreas fornecidas.',
   'Datas usam AAAA-MM-DD e o fuso da área. Use apenas datas explícitas ou relativas inequívocas.',
   'Se ano, mês, nome da área ou período forem ambíguos, use clarify. Se houver uma única área, pode selecioná-la.',
+  'Para pedidos de gerar ou enviar foto, arte ou cartão de disponibilidade de uma área para compartilhar, use share-image. Extraia o período solicitado em firstDay e lastDay. Se faltar a data, deixe esses campos nulos. Nunca use uma área aleatória.',
   'Para perguntas sobre quais fins de semana ou sábados e domingos estão livres num mês, use weekend-availability. O backend vai calcular dias e consultar a agenda.',
   'Use monthMode current para neste mês; next para mês que vem; following para mês seguinte ao já consultado; explicit com month AAAA-MM quando o mês for explícito e inequívoco.',
   'Quando a pessoa pedir as datas da última consulta de fins de semana, use monthMode context. Se pedir fins de semana sem indicar mês, use o contexto de fins de semana, caso exista, ou current.',
