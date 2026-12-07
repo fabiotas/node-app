@@ -10,6 +10,8 @@ const Action = require('../models/WhatsAppAction');
 const visits = require('./visitService');
 const weekends = require('./weekendAvailability');
 const agenda = require('./agendaService');
+const { availabilityCard } = require('./availabilityCard');
+const { publicArea } = require('./areaSharing');
 
 const CHALLENGE_MS = 10 * 60 * 1000;
 const ACTION_MS = 15 * 60 * 1000;
@@ -203,6 +205,32 @@ async function availability(sender, areaId, firstDay, lastDay, { remember = fals
   return { available, timeZone: area.timeZone, ...(remember && { areaName: area.name }) };
 }
 
+async function shareAvailability(sender, areaId, firstDay, lastDay) {
+  const account = await linkedAccount(sender);
+  const area = await Area.findOne({ _id: objectId(areaId), owner: account.owner, ...publicArea })
+    .select('name timeZone images shareImageIndex customShareImage');
+  if (!area) throw agenda.agendaError(404, 'Escolha uma área com anúncio publicado.');
+  const range = agenda.calendarRange(firstDay, lastDay, area.timeZone);
+  if (firstDay < weekends.civilToday(area.timeZone)) {
+    throw agenda.agendaError(400, 'Escolha uma data a partir de hoje para compartilhar.');
+  }
+  if (await agenda.hasConflict(area, range)) {
+    return 'Há uma ocupação nesse período em ' + area.name + '. Escolha datas livres para gerar o cartão.';
+  }
+  const card = { areaName: area.name, shareImage: area.toJSON().shareImage, firstDay, lastDay };
+  const origin = (process.env.FRONTEND_URL || 'https://areahub.com.br').split(',')[0].trim();
+  const url = new URL('/areas/' + area.id, origin).href;
+  const first = weekends.fullDate(firstDay);
+  const dates = firstDay === lastDay ? first : first + ' a ' + weekends.fullDate(lastDay);
+  let image;
+  try { image = await availabilityCard(card); } catch (error) {
+    console.error('Falha ao gerar cartão de disponibilidade:', error.name);
+    return 'Não consegui gerar a imagem agora. Link da área: ' + url;
+  }
+  return { image, caption: area.name + ' · Disponível em ' + dates + '\n' + url };
+}
+
+
 async function weekendAvailability(sender, areaId, intent, context) {
   const account = await linkedAccount(sender);
   const area = await Area.findOne({ _id: objectId(areaId), owner: account.owner }).select('name timeZone');
@@ -385,5 +413,5 @@ async function listVisits(sender, filter) {
 }
 
 module.exports = {
-  profile, createChallenge, revoke, link, listAreas, availability, availabilityContext, weekendAvailability, listOccupancies, listVisits, visitDraft, updateVisitDraft, requireRenterPhone, pending, propose, confirm
+  profile, createChallenge, revoke, link, listAreas, availability, availabilityContext, shareAvailability, weekendAvailability, listOccupancies, listVisits, visitDraft, updateVisitDraft, requireRenterPhone, pending, propose, confirm
 };
