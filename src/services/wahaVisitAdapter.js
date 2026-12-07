@@ -46,21 +46,10 @@ function visitList(visits) {
   return items.join('\n') + (visits.length > 12 ? '\nInforme a área ou a data para refinar a busca.' : '');
 }
 
-async function handleVisit({ sender, id, intent, areas, contact }) {
+async function handleVisit({ sender, id, intent, areas }) {
   const operation = intent.action;
   const matchingAreas = intent.areaCode ? areas.filter(area => area.id.endsWith(intent.areaCode)) : areas;
   if (intent.areaCode && matchingAreas.length !== 1) return 'Qual é o nome completo da área?';
-  if (operation === 'visit-create') {
-    if (matchingAreas.length !== 1) return 'Em qual área será a visita? Reenvie o pedido com o nome da área.';
-    if (!isoDay.test(intent.firstDay || '') || !intent.startTime) return 'Informe a data completa e o horário inicial da visita.';
-    if (contact.ambiguous) return 'Informe só um WhatsApp do visitante no pedido.';
-    return visitSummary(await agenda.propose(sender, id, {
-      areaId: matchingAreas[0].id, operation, date: intent.firstDay, startTime: intent.startTime,
-      endTime: intent.endTime, durationMinutes: intent.durationMinutes,
-      name: intent.visitorName, notes: intent.visitNotes, phone: contact.phone
-    }));
-  }
-
   const filter = matchingAreas.length === 1 ? { areaId: matchingAreas[0].id } : {};
   if (isoDay.test(intent.referenceDate || '')) {
     filter.from = intent.referenceDate;

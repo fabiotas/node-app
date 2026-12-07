@@ -3,6 +3,8 @@ const limits = require('./usageLimits');
 const { contactFrom, visitSummary, handleVisit } = require('./wahaVisitAdapter');
 const { fullDate } = require('./weekendAvailability');
 const ai = require('./openaiAgendaInterpreter');
+const visitDraft = require('./wahaVisitDraft');
+const rentals = require('./wahaRentalDraft');
 
 const reasons = { locacao: 'rental', manutencao: 'maintenance', particular: 'personal' };
 const help = [
@@ -49,7 +51,7 @@ async function lookupAvailability(run) {
 async function reply({ sender, id, text, audio = false }) {
   const [rawCommand, ...args] = text.trim().split(/\s+/);
   let command = normalize(rawCommand);
-  if (audio && ['confirmar', 'vincular'].includes(command)) {
+  if (audio && command === 'vincular') {
     return 'Digite o comando com o código para confirmar ou vincular sua conta.';
   }
   if (command === 'vincular') {
@@ -71,6 +73,12 @@ async function reply({ sender, id, text, audio = false }) {
     const list = () => areas.map(area => area.name + ' · código ' + area.id.slice(-8)).join('\n');
     const askArea = () => 'Qual área você quer consultar? Envie o nome completo.\n' + list();
     const contact = contactFrom(text);
+    const clean = normalize(contact.text.trim()).replace(/[?!.,]+$/, '').trim().replace(/\s+/g, ' ');
+    const draft = await agenda.visitDraft(sender);
+    const visitInput = { sender, id, areas, contact, clean, draft };
+    const continuation = draft?.kind === 'rental'
+      ? await rentals.continueDraft(visitInput) : await visitDraft.continueDraft(visitInput);
+    if (continuation) return continuation;
     if (contact.phone && !contact.text.replace('[telefone omitido]', '').trim()) {
       const pending = await agenda.pending(sender);
       if (pending?.operation !== 'visit-create') return 'Envie o pedido da visita junto com o WhatsApp do visitante.';
@@ -82,16 +90,30 @@ async function reply({ sender, id, text, audio = false }) {
       return handleVisit({ sender, id, intent: { action: 'visit-list' }, areas, contact });
     }
     if (command === 'areas' && args.length === 0) return list();
+    if ((command === 'confirmar' && (audio || args.length === 0)) ||
+        (command === 'sim' && args.length === 0)) {
+      const pending = await agenda.pending(sender);
+      if (pending?.operation === 'occupy' && pending.reason === 'rental') {
+        return 'Digite CONFIRMAR ' + pending.id + ' para registrar a locação.';
+      }
+      if (pending?.operation === 'visit-create') {
+        return 'Digite CONFIRMAR ' + pending.id + ' para agendar a visita. Ela ainda não foi gravada.';
+      }
+      if (command === 'confirmar') {
+        return pending ? 'Digite: CONFIRMAR ' + pending.id : 'Não há confirmação pendente. Se o pedido expirou, envie um novo.';
+      }
+    }
     if (command === 'confirmar' && args.length === 1) {
       const action = await agenda.confirm(sender, id, args[0]);
       const visitResult = {
         'visit-create': 'Visita agendada.', 'visit-reschedule': 'Visita reagendada.', 'visit-cancel': 'Visita cancelada.'
       }[action.operation];
       if (visitResult) return visitResult;
+      if (action.operation === 'occupy' && action.reason === 'rental') return 'Locação registrada na agenda do ÁreaHub.';
       return action.operation === 'release' ? 'Ocupação liberada na agenda do ÁreaHub.' : 'Período ocupado na agenda do ÁreaHub.';
     }
     if (!['agenda', 'ocupar', 'liberar'].includes(command) || !areaCodePattern.test(args[0] || '') || !date(args[1])) {
-      const clean = normalize(contact.text.trim()).replace(/[?!.,]+$/, '').trim().replace(/\s+/g, ' ');
+
       const datesRequested = dateFollowup.test(clean);
       const monthRequested = monthFollowup.exec(clean);
       if (datesRequested || monthRequested) {
@@ -104,6 +126,8 @@ async function reply({ sender, id, text, audio = false }) {
         const monthMode = datesRequested ? 'context' : monthRequested[1] === 'que vem' ? 'next' : 'following';
         return await lookupAvailability(() => agenda.weekendAvailability(sender, area.id, { monthMode }, context));
       }
+      const rentalRequest = rentals.isRentalRequest(clean);
+      if (rentalRequest && !ai.enabled()) return await rentals.update({ ...visitInput, fresh: true });
       if (!ai.enabled() || ['ajuda', 'confirmar', 'sim', 'nao'].includes(command)) return help;
       const context = await agenda.availabilityContext(sender);
       const previousArea = areas.find(area => area.id === context?.areaId);
@@ -113,10 +137,22 @@ async function reply({ sender, id, text, audio = false }) {
       let intent;
       try {
         await limits.modelText();
-        intent = await ai.interpret(contact.text, areas, modelContext);
+        intent = await ai.interpret(contact.text, areas, modelContext, draft?.kind === 'rental' ? null : draft?.step, draft?.kind === 'rental' ? draft.step : null);
       } catch (error) {
         if (error.status === 429) return error.message;
+        if (rentalRequest) return await rentals.update({ ...visitInput, fresh: true });
         return 'Não consegui interpretar o pedido agora. Envie AJUDA para ver os comandos disponíveis.';
+      }
+      if (rentalRequest || (intent.action === 'occupy' && intent.reason === 'locacao')) {
+        return await rentals.update({ ...visitInput, intent, fresh: true });
+      }
+      if (intent.action === 'rental-followup' && draft?.kind === 'rental') {
+        return await rentals.update({ ...visitInput, intent });
+      }
+      if (intent.action === 'visit-create') return await visitDraft.update({ ...visitInput, intent, fresh: true });
+      if (intent.action === 'visit-followup') {
+        if (!draft || draft.kind === 'rental') return 'Envie um novo pedido de visita com a data e o horário.';
+        return await visitDraft.update({ ...visitInput, intent });
       }
       if (intent.action.startsWith('visit-')) return handleVisit({ sender, id, intent, areas, contact });
       if (intent.action === 'list') return list();
