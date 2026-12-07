@@ -3,9 +3,11 @@ const mongoose = require('mongoose');
 const User = require('../models/User');
 const Area = require('../models/Area');
 const Occupancy = require('../models/Occupancy');
+const AvailabilityContext = require('../models/WhatsAppAvailabilityContext');
 const Account = require('../models/WhatsAppAccount');
 const Action = require('../models/WhatsAppAction');
 const visits = require('./visitService');
+const weekends = require('./weekendAvailability');
 const agenda = require('./agendaService');
 
 const CHALLENGE_MS = 10 * 60 * 1000;
@@ -126,12 +128,51 @@ async function listAreas(sender) {
   return Area.find({ owner: account.owner }).select('name timeZone active').sort('name');
 }
 
-async function availability(sender, areaId, firstDay, lastDay) {
+function contextKey(account) {
+  return hash([account.id, account.verifiedAt.toISOString(), account.linkedByMessageId].join(':'));
+}
+
+async function rememberAvailability(account, area, month, kind) {
+  await AvailabilityContext.findByIdAndUpdate(contextKey(account), {
+    area: area._id, month, kind, expiresAt: new Date(Date.now() + 30 * 60000)
+  }, { upsert: true, runValidators: true });
+}
+
+async function availabilityContext(sender) {
   const account = await linkedAccount(sender);
-  const area = await Area.findOne({ _id: objectId(areaId), owner: account.owner }).select('timeZone');
+  const context = await AvailabilityContext.findOne({
+    _id: contextKey(account), expiresAt: { $gt: new Date() }
+  }).lean();
+  if (!context) return null;
+  if (!await Area.exists({ _id: context.area, owner: account.owner })) return null;
+  return { areaId: String(context.area), month: context.month, kind: context.kind };
+}
+
+async function availability(sender, areaId, firstDay, lastDay, { remember = false } = {}) {
+  const account = await linkedAccount(sender);
+  const area = await Area.findOne({ _id: objectId(areaId), owner: account.owner }).select('name timeZone');
   if (!area) throw agenda.agendaError(404, 'Área não encontrada.');
   const range = agenda.calendarRange(firstDay, lastDay, area.timeZone);
-  return { available: !(await agenda.hasConflict(area, range)), timeZone: area.timeZone };
+  const available = !(await agenda.hasConflict(area, range));
+  if (remember) await rememberAvailability(account, area, firstDay.slice(0, 7), 'interval');
+  return { available, timeZone: area.timeZone, ...(remember && { areaName: area.name }) };
+}
+
+async function weekendAvailability(sender, areaId, intent, context) {
+  const account = await linkedAccount(sender);
+  const area = await Area.findOne({ _id: objectId(areaId), owner: account.owner }).select('name timeZone');
+  if (!area) throw agenda.agendaError(404, 'Área não encontrada.');
+  const today = weekends.civilToday(area.timeZone);
+  const selection = weekends.resolveMonth(intent, today, context);
+  if (!selection) throw agenda.agendaError(400, 'De qual mês você quer ver os finais de semana?');
+  const { month, upcoming } = selection;
+  const groups = await Promise.all(weekends.weekendGroups(month, upcoming ? today : undefined).map(group =>
+    Promise.all(group.map(async day => ({
+      ...day, free: !(await agenda.hasConflict(area, agenda.calendarRange(day.date, day.date, area.timeZone)))
+    })))
+  ));
+  await rememberAvailability(account, area, month, upcoming ? 'weekends-upcoming' : 'weekends');
+  return weekends.weekendReply(area.name, month, groups);
 }
 
 function present(action) {
@@ -275,5 +316,5 @@ async function listVisits(sender, filter) {
 }
 
 module.exports = {
-  profile, createChallenge, revoke, link, listAreas, availability, listOccupancies, listVisits, pending, propose, confirm
+  profile, createChallenge, revoke, link, listAreas, availability, availabilityContext, weekendAvailability, listOccupancies, listVisits, pending, propose, confirm
 };
