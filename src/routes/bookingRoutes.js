@@ -13,6 +13,7 @@ router.use(protect);
 // Rotas de listagem
 router.get('/my', bookingController.getMyBookings);
 router.get('/owner', bookingController.getBookingsForMyAreas);
+router.get('/owner/calendar-rentals', bookingController.getCalendarRentalsForMyAreas);
 router.get('/area/:areaId', bookingController.getBookingsByArea);
 
 // CRUD
