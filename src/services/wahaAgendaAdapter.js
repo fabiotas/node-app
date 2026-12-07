@@ -3,6 +3,7 @@ const limits = require('./usageLimits');
 const { contactFrom, visitSummary, handleVisit } = require('./wahaVisitAdapter');
 const { fullDate } = require('./weekendAvailability');
 const ai = require('./openaiAgendaInterpreter');
+const visitDraft = require('./wahaVisitDraft');
 
 const reasons = { locacao: 'rental', manutencao: 'maintenance', particular: 'personal' };
 const help = [
@@ -71,6 +72,11 @@ async function reply({ sender, id, text, audio = false }) {
     const list = () => areas.map(area => area.name + ' · código ' + area.id.slice(-8)).join('\n');
     const askArea = () => 'Qual área você quer consultar? Envie o nome completo.\n' + list();
     const contact = contactFrom(text);
+    const clean = normalize(contact.text.trim()).replace(/[?!.,]+$/, '').trim().replace(/\s+/g, ' ');
+    const draft = await agenda.visitDraft(sender);
+    const visitInput = { sender, id, areas, contact, clean, draft };
+    const continuation = await visitDraft.continueDraft(visitInput);
+    if (continuation) return continuation;
     if (contact.phone && !contact.text.replace('[telefone omitido]', '').trim()) {
       const pending = await agenda.pending(sender);
       if (pending?.operation !== 'visit-create') return 'Envie o pedido da visita junto com o WhatsApp do visitante.';
@@ -91,7 +97,7 @@ async function reply({ sender, id, text, audio = false }) {
       return action.operation === 'release' ? 'Ocupação liberada na agenda do ÁreaHub.' : 'Período ocupado na agenda do ÁreaHub.';
     }
     if (!['agenda', 'ocupar', 'liberar'].includes(command) || !areaCodePattern.test(args[0] || '') || !date(args[1])) {
-      const clean = normalize(contact.text.trim()).replace(/[?!.,]+$/, '').trim().replace(/\s+/g, ' ');
+
       const datesRequested = dateFollowup.test(clean);
       const monthRequested = monthFollowup.exec(clean);
       if (datesRequested || monthRequested) {
@@ -113,10 +119,15 @@ async function reply({ sender, id, text, audio = false }) {
       let intent;
       try {
         await limits.modelText();
-        intent = await ai.interpret(contact.text, areas, modelContext);
+        intent = await ai.interpret(contact.text, areas, modelContext, draft?.step);
       } catch (error) {
         if (error.status === 429) return error.message;
         return 'Não consegui interpretar o pedido agora. Envie AJUDA para ver os comandos disponíveis.';
+      }
+      if (intent.action === 'visit-create') return await visitDraft.update({ ...visitInput, intent, fresh: true });
+      if (intent.action === 'visit-followup') {
+        if (!draft) return 'Envie um novo pedido de visita com a data e o horário.';
+        return await visitDraft.update({ ...visitInput, intent });
       }
       if (intent.action.startsWith('visit-')) return handleVisit({ sender, id, intent, areas, contact });
       if (intent.action === 'list') return list();
