@@ -188,6 +188,12 @@ async function reply({ sender, id, text, audio = false }) {
     if (!date(firstDay)) return help;
     const input = { areaId: area.id, firstDay, lastDay };
     if (command === 'ocupar') {
+      if (reasons[normalize(args[0] || '')] === 'rental') {
+        return await rentals.update({
+          ...visitInput, contact: contactFrom(args.slice(1).join(' ')),
+          clean: areaCode, intent: { firstDay, lastDay }, fresh: true
+        });
+      }
       const reason = args.length === 1 && reasons[normalize(args[0])];
       if (!reason) return help;
       return proposal(await agenda.propose(sender, id, { ...input, reason, operation: 'occupy' }));

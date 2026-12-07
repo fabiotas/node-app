@@ -63,7 +63,9 @@ exports.create = async (req, res) => {
   try {
     checkId(req.params.id);
     const entry = await agenda.withAreaLock(req.params.id, req.user._id, (area, session) =>
-      agenda.occupy(area, req.user._id, req.body, session));
+      agenda.occupy(area, req.user._id, {
+        firstDay: req.body.firstDay, lastDay: req.body.lastDay, reason: req.body.reason
+      }, session));
     res.status(201).json({ success: true, data: entry });
   } catch (error) {
     sendError(res, error);
