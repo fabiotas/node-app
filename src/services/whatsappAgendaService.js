@@ -221,6 +221,9 @@ async function weekendAvailability(sender, areaId, intent, context) {
 }
 
 function requireRenterPhone(value) {
+  if (typeof value === 'string' && /^0[\d ().-]+$/.test(value) && /^0[1-9]\d{9,10}$/.test(value.replace(/\D/g, ''))) {
+    value = value.replace(/^0[ .-]*/, '');
+  }
   const digits = typeof value === 'string' ? value.replace(/\D/g, '') : '';
   if (!digits || (!value.startsWith('+') && !/^(?:55)?[1-9]\d{9,10}$/.test(digits))) {
     throw agenda.agendaError(400, 'Informe o telefone ou WhatsApp de quem está alugando, com DDD.');

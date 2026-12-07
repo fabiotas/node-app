@@ -50,7 +50,7 @@ test('continues a rental with the area only and requires a typed confirmation', 
   assert.match(await send('missing', 'sem telefone'), /contato é obrigatório/);
   assert.match(await send('invalid', '12345678'), /com DDD/);
   assert.equal(agenda.propose.mock.callCount(), 0);
-  const summary = await send('contact', '(19) 98765-4321');
+  const summary = await send('contact', 'Carlos 019 98765 4321');
   assert.match(summary, /19\/12\/2099 a 20\/12\/2099/);
   assert.match(summary, /\+5519987654321/);
   assert.match(await send('third', 'Sim'), /Digite CONFIRMAR/);
@@ -58,4 +58,19 @@ test('continues a rental with the area only and requires a typed confirmation', 
   assert.equal(confirm.mock.callCount(), 0);
   assert.equal(await send('fifth', 'CONFIRMAR ' + areaId), 'Locação registrada na agenda do ÁreaHub.');
   assert.equal(confirm.mock.callCount(), 1);
+});
+
+test('extracts and normalizes spoken Brazilian numbers without forwarding them to the interpreter', () => {
+  const { contactFrom } = require('../src/services/wahaVisitAdapter');
+  const { requireRenterPhone } = require('../src/services/whatsappAgendaService');
+  const examples = [
+    'Carlos 019 98765 4321',
+    'Carlos, (19) 98765-4321',
+    'O telefone dele é zero um nove nove oito sete seis cinco quatro três dois um'
+  ];
+  for (const text of examples) {
+    const contact = contactFrom(text);
+    assert.equal(requireRenterPhone(contact.phone), '+5519987654321');
+    assert.doesNotMatch(contact.text, /98765|zero um nove/);
+  }
 });
