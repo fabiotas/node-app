@@ -1,11 +1,13 @@
 const agenda = require('./whatsappAgendaService');
 const limits = require('./usageLimits');
+const { contactFrom, visitSummary, handleVisit } = require('./wahaVisitAdapter');
 const ai = require('./openaiAgendaInterpreter');
 
 const reasons = { locacao: 'rental', manutencao: 'maintenance', particular: 'personal' };
 const help = [
   'Comandos da agenda do ÁreaHub:',
   'ÁREAS',
+  'VISITAS ou descreva a visita, por exemplo: Agende uma visita amanhã às 14h para Ana.',
   'AGENDA CODIGO AAAA-MM-DD [AAAA-MM-DD]',
   'OCUPAR CODIGO AAAA-MM-DD [AAAA-MM-DD] locação|manutenção|particular',
   'LIBERAR CODIGO AAAA-MM-DD [AAAA-MM-DD]',
@@ -46,9 +48,24 @@ async function reply({ sender, id, text, audio = false }) {
     if (!areas.length) return null;
     if (!audio) await limits.whatsapp(sender);
     const list = () => areas.map(area => area.id.slice(-8) + ' · ' + area.name).join('\n');
+    const contact = contactFrom(text);
+    if (contact.phone && !contact.text.replace('[telefone omitido]', '').trim()) {
+      const pending = await agenda.pending(sender);
+      if (pending?.operation !== 'visit-create') return 'Envie o pedido da visita junto com o WhatsApp do visitante.';
+      return visitSummary(await agenda.propose(sender, id, {
+        ...pending.visit, areaId: pending.areaId, operation: 'visit-create', phone: contact.phone
+      }));
+    }
+    if (command === 'visitas' && args.length === 0) {
+      return handleVisit({ sender, id, intent: { action: 'visit-list' }, areas, contact });
+    }
     if (command === 'areas' && args.length === 0) return list();
     if (command === 'confirmar' && args.length === 1) {
       const action = await agenda.confirm(sender, id, args[0]);
+      const visitResult = {
+        'visit-create': 'Visita agendada.', 'visit-reschedule': 'Visita reagendada.', 'visit-cancel': 'Visita cancelada.'
+      }[action.operation];
+      if (visitResult) return visitResult;
       return action.operation === 'release' ? 'Ocupação liberada na agenda do ÁreaHub.' : 'Período ocupado na agenda do ÁreaHub.';
     }
     if (!['agenda', 'ocupar', 'liberar'].includes(command) || !areaCodePattern.test(args[0] || '') || !date(args[1])) {
@@ -56,11 +73,12 @@ async function reply({ sender, id, text, audio = false }) {
       let intent;
       try {
         await limits.modelText();
-        intent = await ai.interpret(text, areas);
+        intent = await ai.interpret(contact.text, areas);
       } catch (error) {
         if (error.status === 429) return error.message;
         return 'Não consegui interpretar o pedido agora. Envie AJUDA para ver os comandos disponíveis.';
       }
+      if (intent.action.startsWith('visit-')) return handleVisit({ sender, id, intent, areas, contact });
       if (intent.action === 'list') return list();
       if (intent.clarify === 'area') return 'Qual área você quer consultar ou alterar? Envie o nome completo.\n' + list();
       if (intent.clarify === 'reason') return 'Qual é o motivo da ocupação: locação, manutenção ou uso particular? Reenvie o pedido completo.';

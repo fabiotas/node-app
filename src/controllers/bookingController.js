@@ -528,6 +528,10 @@ exports.createExternalBooking = async (req, res) => {
       if (await agenda.hasConflict(area, range, session)) {
         throw agenda.agendaError(409, 'Já existe uma ocupação ou reserva neste período.');
       }
+      if (agenda.ACTIVE_STATUSES.includes(status || 'confirmed')) {
+        await agenda.assertNoVisitConflict(area, range, session);
+      }
+
       // Criar ou buscar pré-usuário (Guest)
       let guestDoc;
 
