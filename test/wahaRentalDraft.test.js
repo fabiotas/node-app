@@ -32,6 +32,8 @@ test('continues a rental with the area only and requires a typed confirmation', 
   t.mock.method(ai, 'enabled', () => true);
   t.mock.method(ai, 'interpret', async () => ({ action: 'occupy', reason: 'locacao', areaCode: areaId.slice(-8) }));
   t.mock.method(limits, 'whatsapp', async () => {});
+  t.mock.method(limits, 'modelText', async () => {});
+  t.mock.method(agenda, 'availabilityContext', async () => null);
   t.mock.method(agenda, 'propose', async (_, id, proposal) => {
     assert.equal(proposal.areaId, areaId);
     assert.equal(proposal.draftRevision, id);
