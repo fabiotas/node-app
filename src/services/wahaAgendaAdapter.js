@@ -50,7 +50,7 @@ async function lookupAvailability(run) {
 async function reply({ sender, id, text, audio = false }) {
   const [rawCommand, ...args] = text.trim().split(/\s+/);
   let command = normalize(rawCommand);
-  if (audio && ['confirmar', 'vincular'].includes(command)) {
+  if (audio && command === 'vincular') {
     return 'Digite o comando com o código para confirmar ou vincular sua conta.';
   }
   if (command === 'vincular') {
@@ -88,6 +88,16 @@ async function reply({ sender, id, text, audio = false }) {
       return handleVisit({ sender, id, intent: { action: 'visit-list' }, areas, contact });
     }
     if (command === 'areas' && args.length === 0) return list();
+    if ((command === 'confirmar' && (audio || args.length === 0)) ||
+        (command === 'sim' && args.length === 0)) {
+      const pending = await agenda.pending(sender);
+      if (pending?.operation === 'visit-create') {
+        return 'Digite CONFIRMAR ' + pending.id + ' para agendar a visita. Ela ainda não foi gravada.';
+      }
+      if (command === 'confirmar') {
+        return pending ? 'Digite: CONFIRMAR ' + pending.id : 'Não há confirmação pendente. Se o pedido expirou, envie um novo.';
+      }
+    }
     if (command === 'confirmar' && args.length === 1) {
       const action = await agenda.confirm(sender, id, args[0]);
       const visitResult = {

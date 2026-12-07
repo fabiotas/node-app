@@ -32,3 +32,26 @@ test('handles short hours and strips phones while preserving the date', () => {
   assert.equal(visitFields('20', {}, true).startTime, '20:00');
   assert.equal(visitFields('10/12 ou 12/12').day, 'ambiguous');
 });
+
+test('reminds the owner of the visit confirmation code without applying it', async t => {
+  const agenda = require('../src/services/whatsappAgendaService');
+  const limits = require('../src/services/usageLimits');
+  const { reply } = require('../src/services/wahaAgendaAdapter');
+  const id = '1234567890abcdef12345678';
+  t.mock.method(agenda, 'listAreas', async () => [{ id, name: 'Boa Vista' }]);
+  t.mock.method(agenda, 'visitDraft', async () => null);
+  t.mock.method(agenda, 'pending', async () => ({ operation: 'visit-create', id }));
+  t.mock.method(limits, 'whatsapp', async () => {});
+  const apply = t.mock.method(agenda, 'confirm', async () => ({ operation: 'visit-create' }));
+  const input = { sender: '+5519999991234', id: 'message' };
+
+  for (const message of [{ text: 'Confirmar' }, { text: 'Sim' }, { text: 'CONFIRMAR ' + id, audio: true }]) {
+    assert.match(await reply({ ...input, ...message }), new RegExp('Digite CONFIRMAR ' + id));
+  }
+  assert.equal(apply.mock.callCount(), 0);
+  assert.equal(await reply({ ...input, id: 'next', text: 'CONFIRMAR ' + id }), 'Visita agendada.');
+  assert.equal(apply.mock.callCount(), 1);
+
+  agenda.pending.mock.mockImplementation(async () => null);
+  assert.match(await reply({ ...input, text: 'Confirmar' }), /Não há confirmação pendente/);
+});
