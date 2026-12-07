@@ -5,6 +5,7 @@ const Area = require('../models/Area');
 const Occupancy = require('../models/Occupancy');
 const Account = require('../models/WhatsAppAccount');
 const Action = require('../models/WhatsAppAction');
+const visits = require('./visitService');
 const agenda = require('./agendaService');
 
 const CHALLENGE_MS = 10 * 60 * 1000;
@@ -137,6 +138,7 @@ function present(action) {
   return {
     id: action.id, areaId: action.area, areaName: action.areaName, timeZone: action.timeZone,
     operation: action.operation, firstDay: action.firstDay, lastDay: action.lastDay, reason: action.reason,
+    visit: action.operation.startsWith('visit-') ? action.visit.toObject() : undefined,
     expiresAt: action.expiresAt, appliedAt: action.appliedAt || null
   };
 }
@@ -144,7 +146,7 @@ function present(action) {
 async function propose(sender, sourceId, input) {
   const sourceMessageId = messageId(sourceId);
   const areaId = objectId(input.areaId);
-  if (!['occupy', 'release'].includes(input.operation)) {
+  if (!['occupy', 'release', 'visit-create', 'visit-cancel', 'visit-reschedule'].includes(input.operation)) {
     throw agenda.agendaError(400, 'Operação inválida.');
   }
   await Action.init();
@@ -171,8 +173,9 @@ async function propose(sender, sourceId, input) {
       if (await agenda.hasConflict(area, range, session)) {
         throw agenda.agendaError(409, 'Já existe uma ocupação ou reserva neste período.');
       }
+      await agenda.assertNoVisitConflict(area, range, session);
       details = { firstDay: input.firstDay, lastDay: input.lastDay, reason: input.reason };
-    } else {
+    } else if (input.operation === 'release') {
       const entry = await Occupancy.findOne({
         _id: objectId(input.entryId), area: area._id, releasedAt: null
       }).session(session);
@@ -181,6 +184,13 @@ async function propose(sender, sourceId, input) {
         firstDay: entry.firstDay, lastDay: entry.lastDay, reason: entry.reason,
         entry: entry._id, entryVersion: entry.updatedAt
       };
+    } else {
+      const visit = await visits.prepare(area, input.operation, input, session);
+      if (input.operation !== 'visit-cancel') {
+        if (await agenda.hasConflict(area, visit, session)) throw agenda.agendaError(409, 'Já existe uma reserva ou bloqueio neste período.');
+        await agenda.assertNoVisitConflict(area, visit, session, visit.visitId);
+      }
+      details = { visit };
     }
 
     const [action] = await Action.create([{
@@ -238,8 +248,13 @@ async function confirm(sender, id, actionId) {
       if (action.operation === 'occupy') {
         const entry = await agenda.occupy(area, account.owner, action, session);
         action.entry = entry._id;
-      } else {
+      } else if (action.operation === 'release') {
         await agenda.release(area, account.owner, action.entry, session, action.entryVersion);
+      } else {
+        const entry = await visits.apply(area, action.operation, {
+          ...action.visit.toObject(), acknowledgeMissingPhone: true
+        }, session);
+        action.visit.visitId = entry._id;
       }
       action.appliedAt = new Date();
       action.confirmationMessageId = confirmationMessageId;
@@ -254,6 +269,11 @@ async function confirm(sender, id, actionId) {
   }
 }
 
+async function listVisits(sender, filter) {
+  const account = await linkedAccount(sender);
+  return visits.list(account.owner, { ...filter, future: true });
+}
+
 module.exports = {
-  profile, createChallenge, revoke, link, listAreas, availability, listOccupancies, pending, propose, confirm
+  profile, createChallenge, revoke, link, listAreas, availability, listOccupancies, listVisits, pending, propose, confirm
 };

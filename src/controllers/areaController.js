@@ -1,5 +1,6 @@
 const Area = require('../models/Area');
 const Booking = require('../models/Booking');
+const Visit = require('../models/Visit');
 const Occupancy = require('../models/Occupancy');
 const agenda = require('../services/agendaService');
 const { validationResult } = require('express-validator');
@@ -419,6 +420,10 @@ exports.deleteArea = async (req, res) => {
       const activeOccupancy = await Occupancy.exists({
         area: lockedArea._id, releasedAt: null
       }).session(session);
+      const upcomingVisit = await Visit.exists({
+        area: lockedArea._id, cancelledAt: null, end: { $gt: new Date() }
+      }).session(session);
+      if (upcomingVisit) throw agenda.agendaError(409, 'Cancele as visitas futuras antes de excluir a área.');
       if (activeBooking || activeOccupancy) {
         throw agenda.agendaError(409, 'Nao e possivel deletar uma area com reservas ou ocupacoes ativas');
       }

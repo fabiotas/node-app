@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Area = require('../models/Area');
 const Booking = require('../models/Booking');
+const Visit = require('../models/Visit');
 const Occupancy = require('../models/Occupancy');
 
 const ACTIVE_STATUSES = ['pending', 'confirmed'];
@@ -73,6 +74,14 @@ async function hasConflict(area, range, session) {
   });
 }
 
+async function assertNoVisitConflict(area, { start, end }, session, exclude) {
+  const conflict = await Visit.exists({
+    area: area._id, cancelledAt: null, start: { $lt: end }, end: { $gt: start },
+    ...(exclude && { _id: { $ne: exclude } })
+  }).session(session || null);
+  if (conflict) throw agendaError(409, 'Já existe uma visita nesse horário. Reagende ou cancele a visita antes de continuar.');
+}
+
 async function lockArea(areaId, ownerId, session, { allowAdmin = false } = {}) {
   // This write serializes conflict checks and agenda writes across both collections.
   const area = await Area.findOneAndUpdate(
@@ -103,6 +112,7 @@ async function occupy(area, owner, { firstDay, lastDay, reason }, session) {
   if (await hasConflict(area, range, session)) {
     throw agendaError(409, 'Já existe uma ocupação ou reserva neste período.');
   }
+  await assertNoVisitConflict(area, range, session);
   const [entry] = await Occupancy.create([{
     area: area._id, ...range, firstDay, lastDay, reason, createdBy: owner
   }], { session });
@@ -120,5 +130,5 @@ async function release(area, owner, entryId, session, version) {
 
 module.exports = {
   ACTIVE_STATUSES, agendaError, calendarRange, bookingRange, hasConflict, lockArea, withAreaLock,
-  validateReason, occupy, release
+  validateReason, occupy, release, assertNoVisitConflict, civilDate, localMidnight
 };
