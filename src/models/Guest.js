@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 
 const guestSchema = new mongoose.Schema({
+  owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', immutable: true },
   name: {
     type: String,
     required: [true, 'Nome e obrigatorio'],
@@ -17,7 +18,6 @@ const guestSchema = new mongoose.Schema({
   cpf: {
     type: String,
     trim: true,
-    sparse: true, // Permite múltiplos documentos sem CPF, mas garante unicidade quando presente
     validate: {
       validator: function(v) {
         if (!v) return true; // CPF é opcional

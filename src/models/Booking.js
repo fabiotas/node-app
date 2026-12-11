@@ -51,13 +51,12 @@ bookingSchema.index({ status: 1 });
 bookingSchema.index({ checkIn: 1, checkOut: 1 });
 
 // Validacao: check-out deve ser depois do check-in
-bookingSchema.pre('save', function(next) {
+bookingSchema.pre('save', function() {
   if (this.checkOut <= this.checkIn) {
     const error = new Error('Data de check-out deve ser posterior ao check-in');
     error.name = 'ValidationError';
-    return next(error);
+    throw error;
   }
-  next();
 });
 
 // Método para verificar se há conflito de datas

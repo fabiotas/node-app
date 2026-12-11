@@ -552,53 +552,13 @@ exports.createExternalBooking = async (req, res) => {
         await agenda.assertNoVisitConflict(area, range, session);
       }
 
-      // Criar ou buscar pré-usuário (Guest)
-      let guestDoc;
-
-      // Normalizar CPF (remover caracteres não numéricos)
-      const normalizedCpf = guest.cpf ? guest.cpf.replace(/\D/g, '') : null;
-
-      // Tentar encontrar guest existente por CPF ou celular
-      if (normalizedCpf) {
-        guestDoc = await Guest.findOne({ cpf: normalizedCpf }).session(session);
-      }
-
-      if (!guestDoc) {
-        // Buscar por celular se não encontrou por CPF
-        guestDoc = await Guest.findOne({ phone: guest.phone }).session(session);
-      }
-
-      if (!guestDoc) {
-        // Criar novo guest
-        [guestDoc] = await Guest.create([{
-          name: guest.name,
-          phone: guest.phone,
-          cpf: normalizedCpf || undefined,
-          birthDate: guest.birthDate ? new Date(guest.birthDate) : undefined
-        }], { session });
-      } else {
-        // Atualizar informações do guest existente se necessário
-        let updated = false;
-        if (guest.name && guestDoc.name !== guest.name) {
-          guestDoc.name = guest.name;
-          updated = true;
-        }
-        if (guest.phone && guestDoc.phone !== guest.phone) {
-          guestDoc.phone = guest.phone;
-          updated = true;
-        }
-        if (normalizedCpf && !guestDoc.cpf) {
-          guestDoc.cpf = normalizedCpf;
-          updated = true;
-        }
-        if (guest.birthDate && !guestDoc.birthDate) {
-          guestDoc.birthDate = new Date(guest.birthDate);
-          updated = true;
-        }
-        if (updated) {
-          await guestDoc.save({ session });
-        }
-      }
+      const [guestDoc] = await Guest.create([{
+        owner: area.owner,
+        name: guest.name,
+        phone: guest.phone,
+        cpf: guest.cpf ? guest.cpf.replace(/\D/g, '') : undefined,
+        birthDate: guest.birthDate ? new Date(guest.birthDate) : undefined
+      }], { session });
 
       // Calcular preço total se não fornecido
       let calculatedTotalPrice = totalPrice;
