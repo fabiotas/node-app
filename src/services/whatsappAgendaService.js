@@ -421,6 +421,14 @@ async function listOccupancies(sender, areaId, firstDay, lastDay) {
   }).select('firstDay lastDay reason renterName').sort('start');
 }
 
+async function rememberReservationDate(sender, areaId, selected) {
+  const account = await linkedAccount(sender);
+  const area = await Area.findOne({ _id: objectId(areaId), owner: account.owner }).select('timeZone');
+  if (!area) throw agenda.agendaError(404, 'Área não encontrada.');
+  await rememberAvailability(account, area, weekends.civilToday(area.timeZone).slice(0, 7),
+    'reservation-date', undefined, undefined, selected ? { areaIds: [area.id] } : {});
+}
+
 async function reservationNames(sender, areaId, firstDay, lastDay, chooseArea = false) {
   const account = await linkedAccount(sender);
   const area = await Area.findOne({ _id: objectId(areaId), owner: account.owner }).select('name timeZone');
@@ -455,7 +463,7 @@ async function reservationNames(sender, areaId, firstDay, lastDay, chooseArea = 
       text: (booking.guest?.name || 'Reserva sem nome cadastrado') + ' · entrada ' + format.format(period.start) +
         ', saída ' + format.format(period.end) + pending });
   }
-  await AvailabilityContext.deleteOne({ _id: contextKey(account), kind: 'reservation-area', firstDay, lastDay });
+  await rememberAvailability(account, area, firstDay.slice(0, 7), 'reservations', firstDay, lastDay);
   const heading = area.name + ' · ' + fullPeriod(firstDay, lastDay);
   if (!items.length) return heading + '\nNão encontrei reservas nesse período.';
   return heading + '\n' + items.sort((a, b) => a.start - b.start).slice(0, 12).map(item => item.text).join('\n') +
@@ -560,5 +568,5 @@ async function listVisits(sender, filter) {
 }
 
 module.exports = {
-  profile, createChallenge, revoke, link, listAreas, availability, availabilityContext, dayAvailability, shareAvailability, weekendAvailability, listOccupancies, reservationNames, findRentals, listVisits, visitDraft, updateVisitDraft, requireRenterPhone, pending, withdrawPending, propose, confirm
+  profile, createChallenge, revoke, link, listAreas, availability, availabilityContext, dayAvailability, shareAvailability, weekendAvailability, listOccupancies, reservationNames, rememberReservationDate, findRentals, listVisits, visitDraft, updateVisitDraft, requireRenterPhone, pending, withdrawPending, propose, confirm
 };
