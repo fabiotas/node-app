@@ -195,6 +195,8 @@ test('agenda regressions through the signed webhook and authenticated API', asyn
   assert.notEqual(bookingA.guest._id, bookingB.guest._id);
   assert.equal((await get('/bookings/' + bookingA._id, owner)).guest.name, 'Contato A');
   assert.equal((await get('/bookings/' + bookingB._id, other)).guest.name, 'Contato B');
+  await Booking.deleteMany({ _id: { $in: [old.id, bookingA._id, bookingB._id] } });
+  await Guest.deleteMany({ _id: { $in: [legacy.id, bookingA.guest._id, bookingB.guest._id] } });
 
   if (paired) {
     assert.match(await (await realFetch(base)).text(), /\/assets\/[^"']+\.js/);
