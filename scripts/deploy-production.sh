@@ -21,9 +21,25 @@ trap 'rm -f -- "$candidate"' EXIT
 printf 'PRODUCTION_API_IMAGE=%s\nPRODUCTION_FRONTEND_IMAGE=%s\n%s\n' "$api" "$frontend" "$uploads" > "$candidate"
 cmp -s "$candidate" .env && exit 0
 
+# Only a successful paired-regression workflow publishes this marker.
+api_sha=${api##*:release-}
+frontend_sha=${frontend##*:release-}
+marker="ghcr.io/fabiotas/node-app:verified-$api_sha-$frontend_sha"
+if ! docker image inspect "$marker" >/dev/null 2>&1 && ! docker pull --quiet "$marker" >/dev/null 2>&1; then
+    printf 'Waiting for paired regression of %s and %s\n' "$api_sha" "$frontend_sha"
+    exit 0
+fi
+api=$(docker image inspect --format '{{index .Config.Labels "org.areahub.api-image"}}' "$marker")
+frontend=$(docker image inspect --format '{{index .Config.Labels "org.areahub.frontend-image"}}' "$marker")
+printf '%s\n' "$api" | grep -Eq '^ghcr\.io/fabiotas/node-app@sha256:[0-9a-f]{64}$'
+printf '%s\n' "$frontend" | grep -Eq '^ghcr\.io/fabiotas/react-frontend@sha256:[0-9a-f]{64}$'
+printf 'PRODUCTION_API_IMAGE=%s\nPRODUCTION_FRONTEND_IMAGE=%s\n%s\n' "$api" "$frontend" "$uploads" > "$candidate"
+cmp -s "$candidate" .env && exit 0
+
 docker compose --env-file "$candidate" pull --quiet backend frontend
 if docker compose --env-file "$candidate" up -d --no-deps --wait --wait-timeout 120 backend frontend &&
    curl -fsS --max-time 10 'https://api.areahub.com.br/api/areas?limit=1' >/dev/null &&
+   curl -fsS --max-time 10 'https://areahub.com.br/api/health' >/dev/null &&
    curl -fsS --max-time 10 https://areahub.com.br/ >/dev/null; then
     mv -f -- "$candidate" .env
     printf 'Deployed %s and %s\n' "$api" "$frontend"

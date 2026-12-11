@@ -18,4 +18,13 @@ jobs:
           node-version: '20'
       - run: find src -name '*.js' -print0 | xargs -0 -n1 node --check
       - run: npm ci --ignore-scripts
-      - run: node --test test/*.test.js
+      - run: npm test
+      - name: Start disposable MongoDB replica set
+        run: bash scripts/test-mongo.sh start
+      - name: Run agenda integration tests
+        env:
+          TEST_MONGODB_URI: mongodb://127.0.0.1:27031/areahub_regression?replicaSet=rs0&directConnection=true
+        run: npm run test:integration
+      - name: Stop disposable MongoDB
+        if: always()
+        run: bash scripts/test-mongo.sh stop

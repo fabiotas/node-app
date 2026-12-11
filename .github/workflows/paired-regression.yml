@@ -1,0 +1,85 @@
+name: Promote tested ÁreaHub images
+
+on:
+  workflow_run:
+    workflows: [Build AreaHub image]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      api_sha:
+        description: Full backend main commit SHA
+        required: true
+        type: string
+      frontend_sha:
+        description: Full frontend main commit SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  paired-regression:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TEST_MONGODB_URI: mongodb://127.0.0.1:27031/areahub_regression?replicaSet=rs0&directConnection=true
+      API_SHA: ${{ inputs.api_sha }}
+      FRONTEND_SHA: ${{ inputs.frontend_sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve exact release image digests
+        shell: bash
+        run: |
+          set -euo pipefail
+          API_SHA=${API_SHA:-$(git ls-remote https://github.com/fabiotas/node-app.git refs/heads/main | cut -f1)}
+          FRONTEND_SHA=${FRONTEND_SHA:-$(git ls-remote https://github.com/fabiotas/react-frontend.git refs/heads/main | cut -f1)}
+          printf 'API_SHA=%s\nFRONTEND_SHA=%s\n' "$API_SHA" "$FRONTEND_SHA" >> "$GITHUB_ENV"
+          [[ "$API_SHA" =~ ^[0-9a-f]{40}$ && "$FRONTEND_SHA" =~ ^[0-9a-f]{40}$ ]]
+          for service in API FRONTEND; do
+            if [[ "$service" = API ]]; then repo=node-app; sha="$API_SHA"; else repo=react-frontend; sha="$FRONTEND_SHA"; fi
+            repo="ghcr.io/fabiotas/$repo"
+            tag="$repo:release-$sha"
+            for attempt in $(seq 1 40); do
+              if docker pull "$tag"; then break; fi
+              if [[ "$attempt" = 40 ]]; then exit 1; fi
+              sleep 10
+            done
+            exact=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$tag" | grep -F "$repo@" | head -n1)
+            [[ "$exact" =~ @sha256:[0-9a-f]{64}$ ]]
+            printf 'TEST_%s_IMAGE=%s\n' "$service" "$exact" >> "$GITHUB_ENV"
+            printf '%s image: %s\n' "$service" "$exact" >> "$GITHUB_STEP_SUMMARY"
+          done
+          mkdir "$RUNNER_TEMP/areahub-transport"
+          printf 'TEST_TRANSPORT_DIR=%s\n' "$RUNNER_TEMP/areahub-transport" >> "$GITHUB_ENV"
+      - run: npm ci --ignore-scripts
+      - name: Install browser for paired regression
+        run: |
+          npm install --prefix "$RUNNER_TEMP/area-browser" --no-save --no-audit --no-fund playwright@1.66.0
+          "$RUNNER_TEMP/area-browser/node_modules/.bin/playwright" install --with-deps chromium
+          printf 'TEST_PLAYWRIGHT_PATH=%s\n' "$RUNNER_TEMP/area-browser/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Run full paired regression in the disposable stack
+        run: bash scripts/test-stack.sh
+      - name: Publish promotion marker for the verified pair
+        shell: bash
+        run: |
+          set -euo pipefail
+          marker="ghcr.io/fabiotas/node-app:verified-$API_SHA-$FRONTEND_SHA"
+          work=$(mktemp -d)
+          printf 'FROM scratch\nLABEL org.areahub.api-image="%s" org.areahub.frontend-image="%s"\n' \
+            "$TEST_API_IMAGE" "$TEST_FRONTEND_IMAGE" > "$work/Dockerfile"
+          docker build -t "$marker" "$work"
+          docker push "$marker"
+          printf 'Promotion marker: %s\n' "$marker" >> "$GITHUB_STEP_SUMMARY"
