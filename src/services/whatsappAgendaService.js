@@ -179,9 +179,12 @@ async function updateVisitDraft(sender, sourceId, expected, draft, reset = false
 }
 
 
-async function rememberAvailability(account, area, month, kind) {
+async function rememberAvailability(account, area, month, kind, firstDay, lastDay, selection = {}) {
   await AvailabilityContext.findByIdAndUpdate(contextKey(account), {
-    area: area._id, month, kind, expiresAt: new Date(Date.now() + 30 * 60000)
+    $set: { area: area._id, month, kind, expiresAt: new Date(Date.now() + 30 * 60000),
+      ...(firstDay && { firstDay, lastDay }), ...selection },
+    $unset: { ...(!firstDay && { firstDay: 1, lastDay: 1 }),
+      ...(!selection.areaIds && { areaIds: 1 }), ...(!selection.filter && { filter: 1 }) }
   }, { upsert: true, runValidators: true });
 }
 
@@ -192,7 +195,8 @@ async function availabilityContext(sender) {
   }).lean();
   if (!context) return null;
   if (!await Area.exists({ _id: context.area, owner: account.owner })) return null;
-  return { areaId: String(context.area), month: context.month, kind: context.kind };
+  return { areaId: String(context.area), month: context.month, kind: context.kind,
+    firstDay: context.firstDay, lastDay: context.lastDay, areaIds: context.areaIds, filter: context.filter };
 }
 
 async function availability(sender, areaId, firstDay, lastDay, { remember = false } = {}) {
@@ -203,6 +207,56 @@ async function availability(sender, areaId, firstDay, lastDay, { remember = fals
   const available = !(await agenda.hasConflict(area, range));
   if (remember) await rememberAvailability(account, area, firstDay.slice(0, 7), 'interval');
   return { available, timeZone: area.timeZone, ...(remember && { areaName: area.name }) };
+}
+
+async function dayAvailability(sender, areaId, firstDay, lastDay, filter, chooseArea = false) {
+  const account = await linkedAccount(sender);
+  const ids = (Array.isArray(areaId) ? areaId : [areaId]).map(objectId);
+  const areas = await Area.find({ _id: { $in: ids }, owner: account.owner }).select('name timeZone').sort('name');
+  if (areas.length !== ids.length) throw agenda.agendaError(404, 'Área não encontrada.');
+  agenda.calendarRange(firstDay, lastDay, areas[0].timeZone);
+  const month = firstDay.slice(0, 7);
+  if (Date.parse(lastDay) - Date.parse(firstDay) > 62 * 86400000) {
+    throw agenda.agendaError(400, 'Escolha um período de até 63 dias.');
+  }
+  const label = fullPeriod(firstDay, lastDay);
+  const selection = { areaIds: areas.map(area => area.id), ...(filter && { filter }) };
+  if (chooseArea) {
+    await rememberAvailability(account, areas[0], month, 'choose-area', firstDay, lastDay, selection);
+    return 'Qual área você quer consultar para ' + label + '? Posso verificar todas também.\n' +
+      areas.map(area => area.name).join('\n');
+  }
+  if (!filter) {
+    await rememberAvailability(account, areas[0], month, 'choose-days', firstDay, lastDay, selection);
+    return 'Para ' + label + ', você quer ver só os fins de semana ou todas as datas, incluindo dias úteis e feriados?';
+  }
+
+  const replies = await Promise.all(areas.map(area => freeDaysReply(area, firstDay, lastDay, filter, label)));
+  await rememberAvailability(account, areas[0], month, filter === 'weekends' ? 'weekends' : 'days', firstDay, lastDay, selection);
+  return replies.join('\n\n');
+}
+
+async function freeDaysReply(area, firstDay, lastDay, filter, label) {
+  const free = [];
+  for (let day = new Date(firstDay + 'T00:00:00Z'); day.toISOString().slice(0, 10) <= lastDay; day.setUTCDate(day.getUTCDate() + 1)) {
+    if (filter === 'weekends' && ![0, 6].includes(day.getUTCDay())) continue;
+    const date = day.toISOString().slice(0, 10);
+    if (await agenda.hasConflict(area, agenda.calendarRange(date, date, area.timeZone))) continue;
+    const previous = free.at(-1);
+    if (previous && new Date(previous[1] + 'T00:00:00Z').getTime() === day.getTime() - 86400000) {
+      previous[1] = date;
+    } else {
+      free.push([date, date]);
+    }
+  }
+  const subject = area.name + ' · ' + label;
+  return free.length
+    ? subject + '\nDatas livres: ' + free.map(([first, last]) => fullPeriod(first, last)).join(', ') + '.'
+    : subject + '\nNenhuma data livre para o filtro selecionado.';
+}
+
+function fullPeriod(first, last) {
+  return first === last ? weekends.fullDate(first) : weekends.fullDate(first) + ' a ' + weekends.fullDate(last);
 }
 
 async function shareAvailability(sender, areaId, firstDay, lastDay) {
@@ -264,8 +318,9 @@ function present(action) {
   return {
     id: action.id, areaId: action.area, areaName: action.areaName, timeZone: action.timeZone,
     operation: action.operation, firstDay: action.firstDay, lastDay: action.lastDay, reason: action.reason,
-    renterPhone: action.renterPhone,
-    visit: action.operation.startsWith('visit-') ? action.visit.toObject() : undefined,
+    renterPhone: action.renterPhone, renterName: action.renterName,
+    visit: action.operation.startsWith('visit-') && action.operation !== 'visit-cancel-group' ? action.visit.toObject() : undefined,
+    cancelledVisits: action.cancelledVisits,
     expiresAt: action.expiresAt, appliedAt: action.appliedAt || null
   };
 }
@@ -309,7 +364,10 @@ async function propose(sender, sourceId, input) {
       }
       await agenda.assertNoVisitConflict(area, range, session);
       details = { firstDay: input.firstDay, lastDay: input.lastDay, reason: input.reason };
-      if (input.reason === 'rental') details.renterPhone = requireRenterPhone(input.renterPhone);
+      if (input.reason === 'rental') {
+        details.renterPhone = requireRenterPhone(input.renterPhone);
+        details.renterName = input.name?.trim().slice(0, 100);
+      }
     } else if (input.operation === 'release') {
       const entry = await Occupancy.findOne({
         _id: objectId(input.entryId), area: area._id, releasedAt: null
@@ -317,9 +375,21 @@ async function propose(sender, sourceId, input) {
       if (!entry) throw agenda.agendaError(404, 'Ocupação ativa não encontrada.');
       details = {
         firstDay: entry.firstDay, lastDay: entry.lastDay, reason: entry.reason,
-        entry: entry._id, entryVersion: entry.updatedAt
+        entry: entry._id, entryVersion: entry.updatedAt, renterName: entry.renterName
       };
+    } else if (input.operation === 'visit-cancel-group') {
+      if (input.visitIds.length < 2 || input.visitIds.length > 100) {
+        throw agenda.agendaError(400, 'Escolha as visitas que deseja cancelar.');
+      }
+      const cancelledVisits = [];
+      for (const visitId of input.visitIds) {
+        cancelledVisits.push(await visits.prepare(area, 'visit-cancel', { visitId }, session));
+      }
+      details = { cancelledVisits };
     } else {
+      if (input.operation === 'visit-create' && (!input.name?.trim() || !input.phone)) {
+        throw agenda.agendaError(400, 'Informe o nome e o celular de quem vai visitar.');
+      }
       const visit = await visits.prepare(area, input.operation, input, session);
       if (input.operation !== 'visit-cancel') {
         if (await agenda.hasConflict(area, visit, session)) throw agenda.agendaError(409, 'Já existe uma reserva ou bloqueio neste período.');
@@ -346,7 +416,34 @@ async function listOccupancies(sender, areaId, firstDay, lastDay) {
   const range = agenda.calendarRange(firstDay, lastDay, area.timeZone);
   return Occupancy.find({
     area: area._id, releasedAt: null, start: { $lt: range.end }, end: { $gt: range.start }
-  }).select('firstDay lastDay reason').sort('start');
+  }).select('firstDay lastDay reason renterName').sort('start');
+}
+
+async function findRentals(sender, areaId, firstDay, lastDay, name) {
+  const account = await linkedAccount(sender);
+  const area = await Area.findOne({ _id: objectId(areaId), owner: account.owner }).select('timeZone');
+  if (!area) throw agenda.agendaError(404, 'Área não encontrada.');
+  const filter = { area: area._id, reason: 'rental' };
+  if (firstDay) {
+    const range = agenda.calendarRange(firstDay, lastDay, area.timeZone);
+    filter.start = { $lt: range.end };
+    filter.end = { $gt: range.start };
+  }
+  const entries = await Occupancy.find(filter).select('firstDay lastDay renterName releasedAt').sort('start');
+  if (!name) return entries;
+  const normalize = value => (value || '').normalize('NFD').replace(/\p{Mark}/gu, '').trim().toLowerCase();
+  const target = normalize(name);
+  return entries.filter(entry => {
+    const saved = normalize(entry.renterName);
+    return saved === target || saved.startsWith(target + ' ');
+  });
+}
+
+async function withdrawPending(sender, actionId) {
+  const account = await linkedAccount(sender);
+  const result = await Account.updateOne({ _id: account._id, pendingAction: objectId(actionId) },
+    { $unset: { pendingAction: 1 } });
+  if (!result.modifiedCount) throw agenda.agendaError(409, 'O pedido mudou. Confira a agenda antes de continuar.');
 }
 
 async function pending(sender) {
@@ -388,7 +485,14 @@ async function confirm(sender, id, actionId) {
         action.entry = entry._id;
       } else if (action.operation === 'release') {
         await agenda.release(area, account.owner, action.entry, session, action.entryVersion);
+      } else if (action.operation === 'visit-cancel-group') {
+        for (const visit of action.cancelledVisits) {
+          await visits.apply(area, 'visit-cancel', visit.toObject(), session);
+        }
       } else {
+        if (action.operation === 'visit-create' && (!action.visit.name?.trim() || !action.visit.phone)) {
+          throw agenda.agendaError(409, 'Informe o nome e o celular em um novo pedido de visita.');
+        }
         const entry = await visits.apply(area, action.operation, {
           ...action.visit.toObject(), acknowledgeMissingPhone: true
         }, session);
@@ -413,5 +517,5 @@ async function listVisits(sender, filter) {
 }
 
 module.exports = {
-  profile, createChallenge, revoke, link, listAreas, availability, availabilityContext, shareAvailability, weekendAvailability, listOccupancies, listVisits, visitDraft, updateVisitDraft, requireRenterPhone, pending, propose, confirm
+  profile, createChallenge, revoke, link, listAreas, availability, availabilityContext, dayAvailability, shareAvailability, weekendAvailability, listOccupancies, findRentals, listVisits, visitDraft, updateVisitDraft, requireRenterPhone, pending, withdrawPending, propose, confirm
 };

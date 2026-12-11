@@ -106,7 +106,7 @@ function validateReason(reason) {
   }
 }
 
-async function occupy(area, owner, { firstDay, lastDay, reason, renterPhone }, session) {
+async function occupy(area, owner, { firstDay, lastDay, reason, renterPhone, renterName }, session) {
   validateReason(reason);
   const range = calendarRange(firstDay, lastDay, area.timeZone);
   if (await hasConflict(area, range, session)) {
@@ -115,6 +115,7 @@ async function occupy(area, owner, { firstDay, lastDay, reason, renterPhone }, s
   await assertNoVisitConflict(area, range, session);
   const [entry] = await Occupancy.create([{
     area: area._id, ...range, firstDay, lastDay, reason, createdBy: owner,
+    ...(reason === 'rental' && renterName ? { renterName } : {}),
     ...(reason === 'rental' && renterPhone ? { renterPhone } : {})
   }], { session });
   return entry;

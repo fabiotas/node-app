@@ -78,10 +78,10 @@ async function update({ sender, id, areas, contact, clean, draft, intent, fresh 
   const area = areaPicked || (!fresh && areas.find(item => item.id === draft?.areaId)) ||
     ((!intent?.areaCode && intent?.clarify !== 'area' && areas.length === 1) ? areas[0] : null);
   const {
-    day, startTime, endTime, durationMinutes, name, notes, phone, skipPhone: skipped, correction
+    day, startTime, endTime, durationMinutes, name, notes, phone, correction
   } = (!fresh && draft) || {};
   const data = {
-    areaId: area?.id, day, startTime, endTime, durationMinutes, name, notes, phone, skipPhone: skipped, correction
+    areaId: area?.id, day, startTime, endTime, durationMinutes, name, notes, phone, correction
   };
   for (const [key, value] of Object.entries(fields)) {
     if (value != null && value !== false) data[key] = value;
@@ -99,13 +99,8 @@ async function update({ sender, id, areas, contact, clean, draft, intent, fresh 
   }
   if (contact.ambiguous) {
     data.phone = undefined;
-    data.skipPhone = undefined;
   } else if (contact.phone) {
     data.phone = phoneNumber(contact.phone);
-    data.skipPhone = undefined;
-  } else if (skipPhone.test(clean)) {
-    data.skipPhone = true;
-    data.phone = undefined;
   }
 
   let prompt;
@@ -133,10 +128,13 @@ async function update({ sender, id, areas, contact, clean, draft, intent, fresh 
       data.startTime = undefined;
       prompt = (resolved.pastTime ? 'Esse horário já passou. ' : '') +
         'Que horas começa a visita de ' + fullDate(resolved.date) + ' em ' + area.name + '?';
-    } else if (contact.ambiguous || (!data.phone && !data.skipPhone)) {
+    } else if (!data.name?.trim()) {
+      data.step = 'name';
+      prompt = 'Qual é o nome de quem vai visitar?';
+    } else if (contact.ambiguous || !data.phone) {
       data.step = 'phone';
       prompt = (contact.ambiguous ? 'Informe só um número. ' : '') +
-        'Qual é o WhatsApp do visitante, com DDD? Se preferir, diga “sem telefone”.';
+        'Qual é o celular de quem vai visitar, com DDD?';
     } else {
       data.step = 'summary';
     }
@@ -160,6 +158,11 @@ async function continueDraft(input) {
   const remainder = clean.replaceAll('[telefone omitido]', '').trim();
   const timeOnly = /^(?:as\s+)?\d{1,2}(?::\d{2}|h\d{0,2}|\s*(?:horas?|hrs?))$/;
   const dateAndTime = /^(?:dia\s+)?(?:\d{1,2}\/\d{1,2}(?:\/\d{4})?|\d{4}-\d{2}-\d{2})(?:\s+(?:as\s+)?\d{1,2}(?::\d{2}|h\d{0,2}|\s*(?:horas?|hrs?)))?$/;
+  if (draft.step === 'name' && /^[\p{L}][\p{L}\p{Mark}'’ -]{0,79}$/u.test(remainder)
+      && !/^(?:sim|nao|ok|pode|confirmo)$/.test(remainder)
+      && !/\b(?:agenda|consulta|datas|visita|reserva|cancel\w*|amanha|hoje)\b/.test(remainder)) {
+    return update({ ...input, intent: { visitorName: contact.text.replaceAll('[telefone omitido]', '').trim() } });
+  }
   if (selectedArea(areas, clean) || (!remainder && (contact.phone || contact.ambiguous)) ||
       (draft.step === 'phone' && skipPhone.test(clean)) || timeOnly.test(clean) || dateAndTime.test(clean) ||
       (draft.step === 'time' && correctionTime.test(clean)) || (draft.step === 'correction' && (affirmative.test(clean) || negative.test(clean)))) {

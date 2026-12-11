@@ -109,8 +109,10 @@ test('agenda regressions through the signed webhook and authenticated API', asyn
   const code = result => result.text.match(/CONFIRMAR ([a-f0-9]{24})/)[1];
   assert.equal(await deliver('ÁREAS', '15550000002'), null);
   assert.match((await deliver('FOTO ' + foreign.id.slice(-8) + ' ' + day)).text, /Qual área/);
-  assert.match((await deliver('Tenho uma visita no dia 19/12/2032 às 14h')).text, /WhatsApp do visitante/);
-  const visit = code(await deliver('sem telefone'));
+  assert.match((await deliver('Tenho uma visita no dia 19/12/2032 às 14h')).text, /nome de quem vai visitar/);
+  assert.match((await deliver('Paula')).text, /celular/);
+  assert.match((await deliver('sem telefone')).text, /celular/);
+  const visit = code(await deliver('(19) 98765-4321'));
   assert.match((await deliver('Confirmar')).text, new RegExp(visit));
   assert.equal(await Visit.countDocuments(), 0);
   assert.match((await deliver('CONFIRMAR ' + visit, sender, 'confirm-visit')).text, /Visita agendada/);
@@ -119,15 +121,18 @@ test('agenda regressions through the signed webhook and authenticated API', asyn
   assert.equal((await get('/visits?from=' + day + '&to=' + day, owner)).length, 1);
   assert.equal((await get('/visits?from=' + day + '&to=' + day, other)).length, 0);
 
-  assert.match((await deliver('Quero gravar uma reserva de 19/12/2032 a 20/12/2032')).text, /telefone ou WhatsApp/);
+  assert.match((await deliver('Quero gravar uma reserva de 19/12/2032 a 20/12/2032')).text, /nome/);
+  assert.match((await deliver('Cliente')).text, /telefone ou WhatsApp/);
   assert.match((await deliver('sem telefone')).text, /obrigatório/);
   assert.match((await deliver('Cliente 019 98765 4321')).text, /visita/i);
   assert.equal(await Occupancy.countDocuments(), 0);
   const rentalCommand = 'OCUPAR ' + area.id.slice(-8) + ' ' + tomorrow + ' locação 19 98765 4321';
-  const expired = code(await deliver(rentalCommand));
+  assert.match((await deliver(rentalCommand)).text, /nome/);
+  const expired = code(await deliver('Cliente'));
   await Action.updateOne({ _id: expired }, { expiresAt: new Date(Date.now() - 1) });
   assert.match((await deliver('CONFIRMAR ' + expired)).text, /expirou/);
-  const rental = code(await deliver(rentalCommand));
+  assert.match((await deliver(rentalCommand)).text, /nome/);
+  const rental = code(await deliver('Cliente'));
   assert.match((await deliver('CONFIRMAR ' + rental)).text, /Locação registrada/);
   assert.equal(await Occupancy.countDocuments(), 1);
   assert.equal((await get('/bookings/owner/calendar-rentals', owner))[0].renterPhone, '+5519987654321');

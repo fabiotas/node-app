@@ -60,11 +60,37 @@ async function handleVisit({ sender, id, intent, areas }) {
     filter.from = intent.referenceDate;
     filter.to = intent.referenceDate;
   }
-  let found = await agenda.listVisits(sender, filter);
-  if (intent.visitCode) found = found.filter(visit => shortCode(visit._id) === intent.visitCode.toLowerCase());
-  if (intent.referenceTime) found = found.filter(visit => visit.startTime === intent.referenceTime);
+  if (operation === 'visit-cancel' && !filter.from && !intent.visitorName && !intent.visitCode) {
+    return 'Qual visita você quer cancelar? Pode me dizer o nome ou a data.';
+  }
+  const match = entries => entries.filter(visit => {
+    if (intent.visitCode && shortCode(visit._id) !== intent.visitCode.toLowerCase()) return false;
+    if (intent.referenceTime && visit.startTime !== intent.referenceTime) return false;
+    if (!intent.visitorName || operation === 'visit-list') return true;
+    const normalizeName = value => (value || '').normalize('NFD').replace(/\p{Mark}/gu, '').toLowerCase().trim();
+    const name = normalizeName(intent.visitorName);
+    const saved = normalizeName(visit.name);
+    return saved === name || saved.startsWith(name + ' ');
+  });
+  const active = await agenda.listVisits(sender, filter);
+  const found = match(active);
   if (operation === 'visit-list') return visitList(found);
-  if (!found.length) return visitList(found);
+  if (operation === 'visit-cancel' && !found.length) {
+    const previous = await agenda.listVisits(sender, { ...filter, cancelledOnly: true });
+    if (match(previous).length === 1) return 'Essa visita já consta como cancelada.';
+  }
+  if (!found.length) return 'Não encontrei uma visita ativa com esses dados. Você pode me informar a data ou o código da visita?';
+  if (operation === 'visit-cancel' && intent.allMatches && filter.from && found.length > 1) {
+    const selectedArea = String(found[0].area);
+    if (found.some(visit => String(visit.area) !== selectedArea)) return 'De qual área você quer cancelar as visitas?';
+    if (active.length >= 100) return 'Há muitas visitas nessa data. Informe um horário ou nome para refinar a busca.';
+    const action = await agenda.propose(sender, id, {
+      areaId: selectedArea, operation: 'visit-cancel-group', visitIds: found.map(visit => visit._id)
+    });
+    const items = action.cancelledVisits.map(visit => (visit.name || 'Visitante sem nome') + ' às ' + visit.startTime);
+    return 'Confirma cancelar as ' + items.length + ' visitas de ' + filter.from.split('-').reverse().join('/') +
+      ' em ' + action.areaName + '?\n' + items.join('\n');
+  }
   if (found.length !== 1) return 'Qual visita você quer alterar? Reenvie o pedido com o código da visita.\n' + visitList(found);
   if (operation === 'visit-reschedule' && (!isoDay.test(intent.firstDay || '') || !intent.startTime)) {
     return 'Informe a nova data completa e o horário inicial. Inclua o código ' + shortCode(found[0]._id) + ' no pedido.';
