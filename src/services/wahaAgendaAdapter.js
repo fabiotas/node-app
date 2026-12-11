@@ -62,6 +62,8 @@ const allFilter = /^(?:todas|todos)$|\b(?:todas as datas|todos os dias|mes intei
 
 const reservationNamesRequest = /\b(?:quem (?:reservou|alugou|esta com a reserva|fez a reserva)|nomes? (?:d[aeo]s? )?(?:(?:pessoas?|clientes?|hospedes?) que )?(?:reservaram|alugaram|fizeram reservas?)|(?:em )?nome de quem (?:esta|ficou|foi|e) (?:a )?(?:reserva|locacao)|(?:qual (?:e )?o )?nome (?:do responsavel|da pessoa|do cliente) (?:pela|da) (?:reserva|locacao))\b/;
 
+const reservationListRequest = /^(?:(?:quais (?:sao )?|qual (?:e )?|(?:me )?(?:mostr[ae]|list[ae]|dig[ae]|consult[ae]|vej[ao]) |(?:quero|gostaria de) (?:ver|consultar|listar) |(?:tem|ha|teve) )?(?:(?:as?|os?|alguma[s]?) )?)(?:reservas?|loca(?:cao|coes)|alugue(?:l|is))\b(?:$| (?:de|do|da|dos|das|em|na|no|para|entre|deste|desse|neste|nesse|esse|este)\b)/;
+
 function monthPeriod(month) {
   const last = new Date(month + '-01T00:00:00Z');
   last.setUTCMonth(last.getUTCMonth() + 1, 0);
@@ -248,7 +250,7 @@ async function reply({ sender, id, text, audio = false }) {
       if (context?.kind === 'reservation-area' && selectedArea) {
         return lookupAvailability(() => agenda.reservationNames(sender, selectedArea.id, context.firstDay, context.lastDay));
       }
-      if (reservationNamesRequest.test(clean)) {
+      if (reservationNamesRequest.test(clean) || reservationListRequest.test(clean)) {
         const namedAreas = areas.filter(area => clean.includes(normalize(area.name)) || clean.split(' ').includes(area.id.slice(-8)));
         const area = namedAreas.length === 1 ? namedAreas[0] : ownedArea(areas, null,
           context?.kind === 'reservation-area' ? null : context);
