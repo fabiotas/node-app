@@ -60,7 +60,13 @@ const namedMonth = new RegExp('\\b(' + monthNames.join('|') + ')(?: (?:de )?(\\d
 const weekendFilter = /\b(?:fin(?:al|ais) de semana|fins? de semana|sabados e domingos)\b/;
 const allFilter = /^(?:todas|todos)$|\b(?:todas as datas|todos os dias|mes inteiro|dias uteis e feriados)\b/;
 
-const reservationNamesRequest = /\b(?:quem (?:reservou|alugou|esta com a reserva|fez a reserva)|(?:em )?nome de quem (?:esta|ficou|foi|e) (?:a )?(?:reserva|locacao)|(?:qual (?:e )?o )?nome (?:do responsavel|da pessoa|do cliente) (?:pela|da) (?:reserva|locacao))\b/;
+const reservationNamesRequest = /\b(?:quem (?:reservou|alugou|esta com a reserva|fez a reserva)|nomes? (?:d[aeo]s? )?(?:(?:pessoas?|clientes?|hospedes?) que )?(?:reservaram|alugaram|fizeram reservas?)|(?:em )?nome de quem (?:esta|ficou|foi|e) (?:a )?(?:reserva|locacao)|(?:qual (?:e )?o )?nome (?:do responsavel|da pessoa|do cliente) (?:pela|da) (?:reserva|locacao))\b/;
+
+function monthPeriod(month) {
+  const last = new Date(month + '-01T00:00:00Z');
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  return [month + '-01', last.toISOString().slice(0, 10)];
+}
 
 function reservationPeriod(clean, timeZone) {
   const today = civilToday(timeZone);
@@ -71,7 +77,20 @@ function reservationPeriod(clean, timeZone) {
     return [prefix + first.padStart(2, '0'), prefix + last.padStart(2, '0')];
   }
   const values = [...clean.matchAll(/\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{4})?)\b/g)].map(match => match[0]);
-  if (!values.length || values.length > 2) return null;
+  if (!values.length) {
+    const named = clean.match(namedMonth);
+    if (named) {
+      const number = String(monthNames.indexOf(named[1]) + 1).padStart(2, '0');
+      return monthPeriod((named[2] || today.slice(0, 4)) + '-' + number);
+    }
+    const relative = clean.match(/\b(proximo mes|mes que vem|(?:nesse|neste|este|esse) mes|mes passado|ultimo mes)\b/);
+    if (!relative) return null;
+    const month = new Date(today.slice(0, 7) + '-01T00:00:00Z');
+    if (/proximo|vem/.test(relative[0])) month.setUTCMonth(month.getUTCMonth() + 1);
+    if (/passado|ultimo/.test(relative[0])) month.setUTCMonth(month.getUTCMonth() - 1);
+    return monthPeriod(month.toISOString().slice(0, 7));
+  }
+  if (values.length > 2) return null;
   const explicitYear = values.find(value => value.length === 10)?.match(/\d{4}/)?.[0];
   const days = values.map(value => {
     if (date(value)) return value;
@@ -124,12 +143,10 @@ async function naturalAvailability({ clean, context, sender, areas }) {
     month = year + '-' + number;
   }
   if (!month) return 'Qual mês você quer consultar?';
-  const next = new Date(month + '-01T00:00:00Z');
-  next.setUTCMonth(next.getUTCMonth() + 1, 0);
   const inherited = continuation || monthOnly
     ? (context?.kind.startsWith('weekends') ? 'weekends' : context?.kind === 'days' ? 'all' : null) : null;
   const chooseArea = !choices.length || (context?.kind === 'choose-area' && !selected.length);
-  return lookup(chooseArea ? areas : choices, month + '-01', next.toISOString().slice(0, 10), filter || inherited, chooseArea);
+  return lookup(chooseArea ? areas : choices, ...monthPeriod(month), filter || inherited, chooseArea);
 }
 
 async function reply({ sender, id, text, audio = false }) {
@@ -236,7 +253,7 @@ async function reply({ sender, id, text, audio = false }) {
         const area = namedAreas.length === 1 ? namedAreas[0] : ownedArea(areas, null,
           context?.kind === 'reservation-area' ? null : context);
         const period = reservationPeriod(clean, (area || areas[0]).timeZone);
-        if (!period) return 'Qual data você quer consultar? Pode mandar, por exemplo, de 12 a 13/12.';
+        if (!period) return 'Qual dia ou mês você quer consultar? Pode mandar, por exemplo, dezembro de 2026 ou 12 a 13/12.';
         if (!area || namedAreas.length > 1) {
           const response = await lookupAvailability(() => agenda.reservationNames(sender, areas[0].id, ...period, true));
           return response || askArea();
