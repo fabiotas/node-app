@@ -6,7 +6,8 @@ const schema = new mongoose.Schema({
   areaName: { type: String, required: true },
   phone: { type: String, required: true },
   timeZone: { type: String, required: true },
-  operation: { type: String, enum: ['occupy', 'release', 'visit-create', 'visit-reschedule', 'visit-cancel'], required: true },
+  operation: { type: String, enum: ['occupy', 'release', 'visit-create', 'visit-reschedule', 'visit-cancel', 'visit-cancel-group'], required: true },
+  renterName: String,
   renterPhone: String,
   firstDay: String,
   lastDay: String,
@@ -23,6 +24,7 @@ const schema = new mongoose.Schema({
     phone: String,
     notes: String
   },
+  cancelledVisits: [{ visitId: mongoose.Schema.Types.ObjectId, version: Date, date: String, startTime: String, name: String }],
   expiresAt: { type: Date, required: true },
   sourceMessageId: { type: String, required: true, unique: true },
   confirmationMessageId: String,

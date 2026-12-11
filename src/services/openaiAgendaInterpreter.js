@@ -5,6 +5,7 @@ const intentSchema = {
   additionalProperties: false,
   properties: {
     action: { type: 'string', enum: ['availability', 'weekend-availability', 'share-image', 'occupy', 'rental-followup', 'release', 'list', 'clarify', 'help', 'visit-create', 'visit-followup', 'visit-list', 'visit-reschedule', 'visit-cancel'] },
+    allMatches: { type: 'boolean' },
     areaCode: { type: ['string', 'null'] },
     month: { type: ['string', 'null'] },
     monthMode: { type: ['string', 'null'], enum: ['current', 'next', 'following', 'context', 'explicit', null] },
@@ -22,15 +23,15 @@ const intentSchema = {
     visitCode: { type: ['string', 'null'] },
     clarify: { type: ['string', 'null'], enum: ['area', 'date', 'reason', null] }
   },
-  required: ['action', 'areaCode', 'month', 'monthMode', 'visitDay', 'firstDay', 'lastDay', 'reason', 'clarify', 'startTime', 'endTime', 'durationMinutes', 'visitorName', 'visitNotes', 'referenceDate', 'referenceTime', 'visitCode']
+  required: ['action', 'allMatches', 'areaCode', 'month', 'monthMode', 'visitDay', 'firstDay', 'lastDay', 'reason', 'clarify', 'startTime', 'endTime', 'durationMinutes', 'visitorName', 'visitNotes', 'referenceDate', 'referenceTime', 'visitCode']
 };
 
 const instructions = [
   `## Reagendar ou cancelar uma visita
 Use visit-reschedule para mudar uma visita existente e visit-cancel para cancelá-la.
 Em um reagendamento, use referenceDate, referenceTime e visitCode para identificar a visita atual, somente quando informados. Use firstDay e startTime para a nova data e o novo horário. Use endTime ou durationMinutes apenas se informados para o novo horário. Nunca use a nova data ou o novo horário como referência da visita atual.
-Em um cancelamento de visita, preencha apenas os identificadores informados. Não preencha campos de novo agendamento.
-Se o pedido for cancelar ou liberar uma ocupação na agenda, use release. Se não der para distinguir visita de ocupação, use help sem propor uma alteração.`,
+Em um cancelamento de visita, preencha apenas os identificadores informados, inclusive visitorName quando citar o visitante. Marque allMatches como true somente se pedir explicitamente para cancelar todas as visitas em uma data informada. Em outros casos use false. Não preencha campos de novo agendamento.
+Se o pedido for cancelar ou liberar uma ocupação na agenda, use release. Ao cancelar uma reserva, use reason locacao, visitorName para o nome informado e firstDay e lastDay apenas quando indicar data ou período para a busca. Um mês identifica o intervalo inclusivo completo. Se não der para distinguir visita de ocupação, use help sem propor uma alteração.`,
 
   `## Regras comuns
 Classifique em português os pedidos do proprietário na agenda. Use somente as áreas fornecidas.
@@ -47,14 +48,14 @@ Use monthMode context quando a pessoa pedir as datas da última consulta de fins
 Use share-image para gerar ou enviar foto, arte ou cartão de disponibilidade para compartilhar. Extraia o período em firstDay e lastDay. Se faltar a data, deixe os dois campos nulos. Nunca use uma área aleatória.`,
 
   `## Criar ou consultar visitas
-Use visit-create para agendar ou registrar uma visita, inclusive em pedidos como "Tenho uma visita pro dia" com dados faltando. Se visitDraftStep estiver presente, use visit-followup para detalhes ou correções do rascunho. Um novo pedido explícito de criação usa visit-create.
+Use visit-create para agendar ou registrar uma visita, inclusive em pedidos como "Tenho uma visita pro dia" com dados faltando. Se visitDraftStep estiver presente, use visit-followup para detalhes ou correções do rascunho. No passo name, copie o nome fornecido em visitorName. Um novo pedido explícito de criação usa visit-create.
 Para visit-create e visit-followup, use visitDay com MM-DD se o ano não foi informado, AAAA-MM-DD se informado, today para hoje e tomorrow para amanhã. Nunca invente ou corrija um ano explícito. Sem data, use null. Para a data em firstDay, use AAAA-MM-DD quando for inequívoca.
 Use startTime em HH:MM e preencha endTime ou durationMinutes apenas se informados. Copie o nome ou apelido e as observações fornecidos. Ignore marcadores de telefone omitido e mantenha números de telefone fora desses campos.
 Use visit-list para consultar visitas. Informe referenceDate quando o proprietário indicar um dia. Consultas conservam a própria ação mesmo com rascunho em andamento.`,
 
   `## Registrar locações, ocupar ou liberar períodos
-Use occupy com reason locacao para aluguel fechado ou para registrar uma reserva ou locação fechada, inclusive quando faltar área ou data.
-Se rentalDraftStep estiver presente, use rental-followup quando a mensagem só complementar o rascunho com área ou datas. Consultas e cancelamentos conservam a própria ação.
+Use occupy com reason locacao para aluguel fechado ou para registrar uma reserva ou locação fechada, inclusive quando faltar área ou data. Copie o nome de quem aluga em visitorName.
+Se rentalDraftStep estiver presente, use rental-followup quando a mensagem só complementar o rascunho com área, datas ou o nome de quem aluga (visitorName). Consultas e cancelamentos conservam a própria ação.
 O piloto aceita períodos contínuos de dias inteiros. Para períodos parciais ou múltiplos intervalos, peça um intervalo de dias inteiros. Nunca converta datas separadas em um intervalo que inclua dias não solicitados.
 Use occupy para bloquear a agenda. Se o motivo não estiver claro, peça esclarecimento com clarify reason. Use release para liberar uma ocupação existente.`
 ].join('\n\n');

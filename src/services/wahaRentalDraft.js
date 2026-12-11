@@ -39,7 +39,7 @@ function summarize(action) {
   const end = fullDate(action.lastDay);
   const period = start === end ? start : start + ' a ' + end;
   return 'Confirma registrar a locação em ' + action.areaName + ' de ' + period +
-    ', por dia inteiro?\nContato de quem está alugando: ' + action.renterPhone + '\nSe os dados estiverem corretos, digite OK ou CONFIRMAR ' + action.id + ' para gravar. O pedido expira em 15 minutos.';
+    ', por dia inteiro, para ' + action.renterName + '?\nContato de quem está alugando: ' + action.renterPhone + '\nSe os dados estiverem corretos, digite OK ou CONFIRMAR ' + action.id + ' para gravar. O pedido expira em 15 minutos.';
 }
 
 async function update({ sender, id, areas, clean, draft, contact = {}, intent = {}, fresh = false }) {
@@ -52,6 +52,7 @@ async function update({ sender, id, areas, clean, draft, contact = {}, intent = 
   const area = named.length === 1 ? named[0] : named.length === 0 && intent.clarify !== 'area'
     ? areas.find(item => item.id === previous.areaId) || (areas.length === 1 ? areas[0] : null) : null;
   const data = { kind: 'rental', areaId: area?.id, firstDay: previous.firstDay, lastDay: previous.lastDay, dateExpression: previous.dateExpression };
+  data.name = intent.visitorName?.trim() || previous.name;
   data.phone = previous.phone;
   let contactError;
   if (contact.ambiguous) {
@@ -104,6 +105,10 @@ async function update({ sender, id, areas, clean, draft, contact = {}, intent = 
       }
     }
   }
+  if (!prompt && !data.name) {
+    data.step = 'name';
+    prompt = 'Em nome de quem fica a reserva?';
+  }
   if (!prompt && !data.phone) {
     data.step = 'phone';
     prompt = contactError || phonePrompt;
@@ -126,6 +131,12 @@ async function continueDraft(input) {
   }
   if (draft.step === 'phone' && /\b(?:sem (?:o )?(?:telefone|numero|contato|whatsapp)|nao (?:tenho|sei))\b/.test(clean)) {
     return 'O contato é obrigatório para registrar a locação. ' + phonePrompt;
+  }
+  const name = input.contact.text.replaceAll('[telefone omitido]', '').trim();
+  if (draft.step === 'name' && /^[\p{L}][\p{L}\p{Mark}'’ -]{0,79}$/u.test(name)
+      && !/^(?:sim|nao|ok|pode|confirmo)$/.test(clean)
+      && !/\b(?:agenda|consulta|datas|visita|reserva|cancel\w*|amanha|hoje)\b/.test(clean)) {
+    return update({ ...input, intent: { visitorName: name } });
   }
   const includesPhone = /^(?:(?:o )?(?:telefone|whatsapp|contato|numero)(?: e)?\s*:?\s*)?(?:\[telefone omitido\][\s,;/.+-]*)+$/;
   if (includesPhone.test(clean) || (draft.step === 'phone' && (input.contact.phone || input.contact.ambiguous))) {

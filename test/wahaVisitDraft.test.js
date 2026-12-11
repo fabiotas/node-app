@@ -56,3 +56,46 @@ test('reminds the owner of the visit confirmation code without applying it', asy
   agenda.pending.mock.mockImplementation(async () => null);
   assert.match(await reply({ ...input, text: 'OK' }), /Não há confirmação pendente/);
 });
+
+
+test('asks for a monthly filter and carries it into a follow-up month', async t => {
+  const agenda = require('../src/services/whatsappAgendaService');
+  const limits = require('../src/services/usageLimits');
+  const { reply } = require('../src/services/wahaAgendaAdapter');
+  const areaId = '1234567890abcdef12345678';
+  let context;
+  t.mock.method(agenda, 'listAreas', async () => [{ id: areaId, name: 'Baiano 2', timeZone: 'America/Sao_Paulo' }]);
+  t.mock.method(limits, 'whatsapp', async () => {});
+  t.mock.method(agenda, 'visitDraft', async () => null);
+  t.mock.method(agenda, 'availabilityContext', async () => context);
+  const lookup = t.mock.method(agenda, 'dayAvailability', async (_, id, firstDay, lastDay, filter) => {
+    context = { areaId: id, firstDay, lastDay, month: firstDay.slice(0, 7),
+      kind: filter === 'all' ? 'days' : filter === 'weekends' ? 'weekends' : 'choose-days' };
+    return 'resposta da agenda';
+  });
+  const send = (id, text) => reply({ sender: '+5519999991234', id, text });
+  await send('relative', 'Quais datas estão disponíveis para o próximo mês?');
+  assert.equal(lookup.mock.calls[0].arguments[4], null);
+  await send('first', 'Quais datas estão disponíveis em janeiro de 2027?');
+  assert.deepEqual(lookup.mock.calls[1].arguments.slice(2), ['2027-01-01', '2027-01-31', null]);
+  await send('filter', 'Só os finais de semana');
+  assert.deepEqual(lookup.mock.calls[2].arguments.slice(2), ['2027-01-01', '2027-01-31', 'weekends']);
+  await send('followup', 'E em fevereiro?');
+  const february = lookup.mock.calls[3].arguments;
+  assert.equal(february[2].slice(5), '02-01');
+  assert.equal(february[4], 'weekends');
+  await send('all', 'Quero ver todos os dias de janeiro 2027');
+  assert.deepEqual(lookup.mock.calls[4].arguments.slice(2), ['2027-01-01', '2027-01-31', 'all']);
+
+  const otherId = '1234567890abcdef99999999';
+  agenda.listAreas.mock.mockImplementation(async () => [
+    { id: areaId, name: 'Baiano 2', timeZone: 'America/Sao_Paulo' },
+    { id: otherId, name: 'Boa Vista', timeZone: 'America/Sao_Paulo' }
+  ]);
+  context = null;
+  await send('multi-start', 'Quais datas estão livres em janeiro de 2027?');
+  assert.deepEqual(lookup.mock.calls[5].arguments.slice(1), [[areaId, otherId], '2027-01-01', '2027-01-31', null, true]);
+  context.kind = 'choose-area';
+  await send('multi-area', 'Nas duas');
+  assert.deepEqual(lookup.mock.calls[6].arguments.slice(1), [[areaId, otherId], '2027-01-01', '2027-01-31', null]);
+});

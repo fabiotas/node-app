@@ -107,7 +107,7 @@ async function apply(area, operation, input, session) {
   return created;
 }
 
-async function list(owner, { areaId, from, to, future = false }) {
+async function list(owner, { areaId, from, to, future = false, cancelledOnly = false }) {
   const scope = { owner };
   if (areaId) scope._id = requireId(areaId);
   const areas = await Area.find(scope).select('name timeZone').sort('name');
@@ -122,7 +122,7 @@ async function list(owner, { areaId, from, to, future = false }) {
     throw agendaError(400, 'Informe o período da consulta.');
   }
   if (future) {
-    filter.cancelledAt = null;
+    filter.cancelledAt = cancelledOnly ? { $type: 'date' } : null;
     filter.start = { $gt: new Date() };
   }
   const visits = await Visit.find(filter).sort({ start: 1, _id: 1 }).limit(future ? 100 : 1500).lean();

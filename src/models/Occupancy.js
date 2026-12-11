@@ -7,6 +7,7 @@ const occupancySchema = new mongoose.Schema({
   firstDay: { type: String, required: true },
   lastDay: { type: String, required: true },
   reason: { type: String, enum: ['rental', 'maintenance', 'personal'], required: true },
+  renterName: String,
   renterPhone: { type: String, select: false },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   releasedAt: Date,
