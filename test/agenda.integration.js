@@ -96,7 +96,7 @@ test('agenda regressions through the signed webhook and authenticated API', asyn
   let sequence = 0;
   const deliver = async (text, number = sender, id = 'msg-' + sequence++) => {
     const body = JSON.stringify({ event: 'message', session: 'tests',
-      payload: { id, from: number + '@c.us', fromMe: false, hasMedia: false, body } });
+      payload: { id, from: number + '@c.us', fromMe: false, hasMedia: false, body: text } });
     const before = messages().length;
     const response = await realFetch(base + '/internal/waha/webhook', {
       method: 'POST', body, headers: { 'Content-Type': 'application/json',
