@@ -1,10 +1,11 @@
 const { appendFileSync } = require('node:fs');
 const OriginalDate = Date;
 const fixed = OriginalDate.parse('2032-12-01T15:00:00Z');
-global.Date = class extends OriginalDate {
-  constructor(...args) { super(...(args.length ? args : [fixed])); }
-  static now() { return fixed; }
-};
+global.Date = new Proxy(OriginalDate, {
+  construct(target, args) { return Reflect.construct(target, args.length ? args : [fixed]); },
+  apply(target) { return new target(fixed).toString(); },
+  get(target, property) { return property === 'now' ? () => fixed : Reflect.get(target, property); }
+});
 const native = global.fetch;
 global.fetch = async (resource, options) => {
   const url = new URL(resource);
