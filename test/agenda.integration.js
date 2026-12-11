@@ -140,6 +140,7 @@ test('agenda regressions through the signed webhook and authenticated API', asyn
   const monthLookup = await deliver('Me mostre os nomes das pessoas que reservaram em dezembro 2032');
   assert.match(monthLookup.text, /01\/12\/2032 a 31\/12\/2032/);
   assert.match(monthLookup.text, /Cliente · 20\/12\/2032/);
+  assert.equal((await deliver('Quais são as locações de dezembro de 2032?')).text, monthLookup.text);
   assert.equal((await get('/bookings/owner/calendar-rentals', owner))[0].renterPhone, '+5519987654321');
   assert.deepEqual(await get('/bookings/owner/calendar-rentals', other), []);
   const publicDate = await get('/areas/' + area.id + '/availability?firstDay=' + tomorrow + '&lastDay=' + tomorrow);
