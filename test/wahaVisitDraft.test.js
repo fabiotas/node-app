@@ -127,3 +127,31 @@ test('looks up who reserved a shorthand date range without interpreting availabi
     assert.deepEqual(lookup.mock.calls.at(-1).arguments, [sender, areaId, '2026-12-01', '2026-12-31']);
   }
 });
+
+test('keeps the search period when switching from free dates to reservations', async t => {
+  const agenda = require('../src/services/whatsappAgendaService');
+  const limits = require('../src/services/usageLimits');
+  const { reply } = require('../src/services/wahaAgendaAdapter');
+  const areaId = '1234567890abcdef12345678';
+  const period = ['2032-12-01', '2032-12-31'];
+  let context = { areaId, kind: 'days', month: '2032-12', firstDay: period[0], lastDay: period[1] };
+  t.mock.method(agenda, 'listAreas', async () => [{ id: areaId, name: 'Baiano 2', timeZone }]);
+  t.mock.method(agenda, 'visitDraft', async () => null);
+  t.mock.method(agenda, 'availabilityContext', async () => context);
+  t.mock.method(limits, 'whatsapp', async () => {});
+  const lookup = t.mock.method(agenda, 'reservationNames', async () => {
+    context.kind = 'reservations';
+    return 'Camila';
+  });
+  const sender = '+5519999991234';
+  for (const text of ['E as reservas?', 'Quais datas estão alugadas?', 'No mês de dezembro']) {
+    assert.equal(await reply({ sender, id: text, text }), 'Camila');
+    assert.deepEqual(lookup.mock.calls.at(-1).arguments, [sender, areaId, ...period]);
+  }
+
+  context = null;
+  t.mock.method(agenda, 'rememberReservationDate', async () => { context = { areaId, kind: 'reservation-date' }; });
+  assert.match(await reply({ sender, id: 'missing', text: 'Quais datas estão alugadas?' }), /De qual dia ou mês/);
+  assert.equal(await reply({ sender, id: 'period', text: 'No mês de dezembro de 2032' }), 'Camila');
+  assert.deepEqual(lookup.mock.calls.at(-1).arguments, [sender, areaId, ...period]);
+});

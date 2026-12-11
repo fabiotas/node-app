@@ -4,7 +4,7 @@ const schema = new mongoose.Schema({
   _id: String,
   area: { type: mongoose.Schema.Types.ObjectId, ref: 'Area', required: true },
   month: { type: String, required: true },
-  kind: { type: String, enum: ['interval', 'weekends', 'weekends-upcoming', 'days', 'choose-days', 'choose-area', 'reservation-area'], required: true },
+  kind: { type: String, enum: ['interval', 'weekends', 'weekends-upcoming', 'days', 'choose-days', 'choose-area', 'reservation-area', 'reservation-date', 'reservations'], required: true },
   areaIds: { type: [String], default: undefined },
   filter: String,
   firstDay: String,
