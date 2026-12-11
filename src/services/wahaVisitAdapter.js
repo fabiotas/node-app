@@ -38,7 +38,7 @@ function visitSummary(action) {
     if (action.operation === 'visit-create') lines.push('Envie o WhatsApp do visitante, com DDD, para incluir o contato.');
     lines.push(missingPhoneWarning);
   }
-  lines.push('Digite CONFIRMAR ' + action.id + ' para aplicar. O pedido expira em 15 minutos.');
+  lines.push('Se os dados estiverem corretos, digite OK ou CONFIRMAR ' + action.id + ' para aplicar. O pedido expira em 15 minutos.');
   return lines.filter(Boolean).join('\n');
 }
 

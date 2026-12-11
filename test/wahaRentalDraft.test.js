@@ -53,8 +53,8 @@ test('continues a rental with the area only and requires a typed confirmation', 
   const summary = await send('contact', 'Carlos 019 98765 4321');
   assert.match(summary, /19\/12\/2099 a 20\/12\/2099/);
   assert.match(summary, /\+5519987654321/);
-  assert.match(await send('third', 'Sim'), /Digite CONFIRMAR/);
-  assert.match(await send('fourth', 'CONFIRMAR ' + areaId, true), /Digite CONFIRMAR/);
+  assert.match(await send('third', 'Confirmar'), /digite OK ou CONFIRMAR/i);
+  assert.match(await send('fourth', 'CONFIRMAR ' + areaId, true), /digite OK ou CONFIRMAR/i);
   assert.equal(confirm.mock.callCount(), 0);
   assert.equal(await send('fifth', 'CONFIRMAR ' + areaId), 'Locação registrada na agenda do ÁreaHub.');
   assert.equal(confirm.mock.callCount(), 1);
