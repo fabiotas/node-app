@@ -12,10 +12,11 @@ const { validateSpecialPrice } = require('../middlewares/validators');
 // @access  Public
 exports.getAllAreas = async (req, res) => {
   try {
-    const { page: requestedPage = '1', limit: requestedLimit = '10', search = '' } = req.query;
+    const { page: requestedPage = '1', limit: requestedLimit = '10', search = '', located } = req.query;
     if (typeof requestedPage !== 'string' || !/^\d{1,4}$/.test(requestedPage) ||
         typeof requestedLimit !== 'string' || !/^\d{1,3}$/.test(requestedLimit) ||
-        typeof search !== 'string' || search.length > 100) {
+        typeof search !== 'string' || search.length > 100 ||
+        (located !== undefined && located !== 'true')) {
       return res.status(400).json({ success: false, message: 'Parâmetros de busca inválidos.' });
     }
     const page = Number(requestedPage);
@@ -25,6 +26,7 @@ exports.getAllAreas = async (req, res) => {
     }
 
     const query = { ...publicArea };
+    if (located === 'true') query['coordinates.latitude'] = { $type: 'number' };
     const term = search.trim();
     if (term) {
       const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -37,7 +39,7 @@ exports.getAllAreas = async (req, res) => {
       .populate('owner', 'name email')
       .limit(limit)
       .skip((page - 1) * limit)
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1, _id: -1 });
 
     const total = await Area.countDocuments(query);
 
@@ -173,6 +175,7 @@ exports.createArea = async (req, res) => {
       name,
       description,
       address,
+      coordinates: req.body.coordinates,
       bairro,
       nomeCidade,
       whatsapp,
@@ -243,6 +246,7 @@ exports.updateArea = async (req, res) => {
     if (name !== undefined) area.name = name;
     if (description !== undefined) area.description = description;
     if (address !== undefined) area.address = address;
+    if (req.body.coordinates !== undefined) area.coordinates = req.body.coordinates;
     if (bairro !== undefined) {
       area.bairro = bairro === '' ? null : bairro;
     }

@@ -20,6 +20,8 @@ const generateToken = (user) => {
   );
 };
 
+const { currentTermsVersion } = require('../services/legalTerms');
+
 exports.register = async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -31,7 +33,13 @@ exports.register = async (req, res) => {
       });
     }
 
-    const { name, email, password } = req.body;
+    const { name, email, password, termsVersion, acceptedTerms } = req.body;
+    if (acceptedTerms !== true || termsVersion !== currentTermsVersion) {
+      return res.status(400).json({
+        success: false,
+        message: 'Para criar uma conta, leia e aceite a versão atual dos Termos de Uso.'
+      });
+    }
 
     // Validar email usando SendGrid (validação básica)
     const emailValidation = await emailService.validateEmail(email);
@@ -56,6 +64,7 @@ exports.register = async (req, res) => {
       name,
       email,
       password,
+      termsAcceptance: { version: currentTermsVersion, acceptedAt: new Date() },
       approvalStatus: 'approved',
       active: true
     });

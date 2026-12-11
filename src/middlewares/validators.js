@@ -82,7 +82,18 @@ exports.updatePasswordValidation = [
 ];
 
 // Area Validations
+const areaCoordinates = () => body('coordinates').custom(value => {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== 'object' || Array.isArray(value) ||
+      !Number.isFinite(value.latitude) || Math.abs(value.latitude) > 90 ||
+      !Number.isFinite(value.longitude) || Math.abs(value.longitude) > 180) {
+    throw new Error('Informe latitude e longitude válidas para a área.');
+  }
+  return true;
+});
+
 exports.createAreaValidation = [
+  areaCoordinates(),
   body('name')
     .trim()
     .notEmpty().withMessage('Nome da area e obrigatorio')
@@ -110,6 +121,7 @@ exports.createAreaValidation = [
 ];
 
 exports.updateAreaValidation = [
+  areaCoordinates(),
   body('name')
     .optional()
     .trim()
