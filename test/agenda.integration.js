@@ -135,6 +135,8 @@ test('agenda regressions through the signed webhook and authenticated API', asyn
   const rental = code(await deliver('Cliente'));
   assert.match((await deliver('CONFIRMAR ' + rental)).text, /Locação registrada/);
   assert.equal(await Occupancy.countDocuments(), 1);
+  assert.match((await deliver('Quem reservou de 20 a 20/12/2032?')).text, /Cliente · 20\/12\/2032/);
+  assert.match((await deliver('Quem reservou 21/12/2032?')).text, /Não encontrei reservas/);
   assert.equal((await get('/bookings/owner/calendar-rentals', owner))[0].renterPhone, '+5519987654321');
   assert.deepEqual(await get('/bookings/owner/calendar-rentals', other), []);
   const publicDate = await get('/areas/' + area.id + '/availability?firstDay=' + tomorrow + '&lastDay=' + tomorrow);

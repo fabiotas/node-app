@@ -60,6 +60,27 @@ const namedMonth = new RegExp('\\b(' + monthNames.join('|') + ')(?: (?:de )?(\\d
 const weekendFilter = /\b(?:fin(?:al|ais) de semana|fins? de semana|sabados e domingos)\b/;
 const allFilter = /^(?:todas|todos)$|\b(?:todas as datas|todos os dias|mes inteiro|dias uteis e feriados)\b/;
 
+const reservationNamesRequest = /\b(?:quem (?:reservou|alugou|esta com a reserva|fez a reserva)|(?:em )?nome de quem (?:esta|ficou|foi|e) (?:a )?(?:reserva|locacao)|(?:qual (?:e )?o )?nome (?:do responsavel|da pessoa|do cliente) (?:pela|da) (?:reserva|locacao))\b/;
+
+function reservationPeriod(clean, timeZone) {
+  const today = civilToday(timeZone);
+  const shortRange = clean.match(/\b(\d{1,2})\s*(?:a|ate)\s*(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/);
+  if (shortRange) {
+    const [, first, last, month, year = today.slice(0, 4)] = shortRange;
+    const prefix = year + '-' + month.padStart(2, '0') + '-';
+    return [prefix + first.padStart(2, '0'), prefix + last.padStart(2, '0')];
+  }
+  const values = [...clean.matchAll(/\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{4})?)\b/g)].map(match => match[0]);
+  if (!values.length || values.length > 2) return null;
+  const explicitYear = values.find(value => value.length === 10)?.match(/\d{4}/)?.[0];
+  const days = values.map(value => {
+    if (date(value)) return value;
+    const [day, month, year = explicitYear || today.slice(0, 4)] = value.split('/');
+    return year + '-' + month.padStart(2, '0') + '-' + day.padStart(2, '0');
+  });
+  return [days[0], days[1] || days[0]];
+}
+
 async function naturalAvailability({ clean, context, sender, areas }) {
   if (/\b(?:cancel\w*|liber\w*|bloque\w*|ocup[ae]r|agend[ae]r|reserv[ae]r|visitas?|foto|cartao|imagem)\b/.test(clean)) return null;
   const relative = clean.match(/\b(proximo mes|mes que vem|mes seguinte|(?:nesse|neste|este|esse) mes)\b/);
@@ -203,6 +224,25 @@ async function reply({ sender, id, text, audio = false }) {
     if (!['agenda', 'ocupar', 'liberar'].includes(command) || !areaCodePattern.test(args[0] || '') || !date(args[1])) {
 
       const context = await agenda.availabilityContext(sender);
+      const selectedArea = areas.find(area => {
+        const name = normalize(area.name);
+        return clean === name || clean === 'na ' + name || clean === area.id.slice(-8);
+      });
+      if (context?.kind === 'reservation-area' && selectedArea) {
+        return lookupAvailability(() => agenda.reservationNames(sender, selectedArea.id, context.firstDay, context.lastDay));
+      }
+      if (reservationNamesRequest.test(clean)) {
+        const namedAreas = areas.filter(area => clean.includes(normalize(area.name)) || clean.split(' ').includes(area.id.slice(-8)));
+        const area = namedAreas.length === 1 ? namedAreas[0] : ownedArea(areas, null,
+          context?.kind === 'reservation-area' ? null : context);
+        const period = reservationPeriod(clean, (area || areas[0]).timeZone);
+        if (!period) return 'Qual data você quer consultar? Pode mandar, por exemplo, de 12 a 13/12.';
+        if (!area || namedAreas.length > 1) {
+          const response = await lookupAvailability(() => agenda.reservationNames(sender, areas[0].id, ...period, true));
+          return response || askArea();
+        }
+        return lookupAvailability(() => agenda.reservationNames(sender, area.id, ...period));
+      }
       const monthly = await naturalAvailability({ clean, context, sender, areas });
       if (monthly) return monthly;
       const datesRequested = dateFollowup.test(clean);

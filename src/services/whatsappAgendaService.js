@@ -3,6 +3,8 @@ const mongoose = require('mongoose');
 const User = require('../models/User');
 const Area = require('../models/Area');
 const Occupancy = require('../models/Occupancy');
+const Booking = require('../models/Booking');
+require('../models/Guest');
 const AvailabilityContext = require('../models/WhatsAppAvailabilityContext');
 const Account = require('../models/WhatsAppAccount');
 const VisitDraft = require('../models/WhatsAppVisitDraft');
@@ -419,6 +421,47 @@ async function listOccupancies(sender, areaId, firstDay, lastDay) {
   }).select('firstDay lastDay reason renterName').sort('start');
 }
 
+async function reservationNames(sender, areaId, firstDay, lastDay, chooseArea = false) {
+  const account = await linkedAccount(sender);
+  const area = await Area.findOne({ _id: objectId(areaId), owner: account.owner }).select('name timeZone');
+  if (!area) throw agenda.agendaError(404, 'Área não encontrada.');
+  const range = agenda.calendarRange(firstDay, lastDay, area.timeZone);
+  if (Date.parse(lastDay) - Date.parse(firstDay) > 62 * 86400000) {
+    throw agenda.agendaError(400, 'Escolha um período de até 63 dias.');
+  }
+  if (chooseArea) {
+    await rememberAvailability(account, area, firstDay.slice(0, 7), 'reservation-area', firstDay, lastDay);
+    return null;
+  }
+  const [rentals, bookings] = await Promise.all([
+    Occupancy.find({ area: area._id, reason: 'rental', releasedAt: null,
+      start: { $lt: range.end }, end: { $gt: range.start } })
+      .select('firstDay lastDay renterName start').lean(),
+    Booking.find(agenda.bookingCandidates(area, range, [...agenda.ACTIVE_STATUSES, 'completed']))
+      .select('guest guestModel checkIn checkOut status').populate('guest', 'name').lean()
+  ]);
+  const format = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: area.timeZone, day: '2-digit', month: '2-digit', year: 'numeric'
+  });
+  const items = rentals.map(rental => ({
+    start: rental.start,
+    text: (rental.renterName || 'Locação sem nome cadastrado') + ' · ' + fullPeriod(rental.firstDay, rental.lastDay)
+  }));
+  for (const booking of bookings) {
+    if (!agenda.bookingOverlaps(area, range, booking)) continue;
+    const period = agenda.bookingRange(booking.checkIn, booking.checkOut, area.timeZone);
+    const pending = booking.status === 'pending' ? ' · aguardando confirmação' : '';
+    items.push({ start: period.start,
+      text: (booking.guest?.name || 'Reserva sem nome cadastrado') + ' · entrada ' + format.format(period.start) +
+        ', saída ' + format.format(period.end) + pending });
+  }
+  await AvailabilityContext.deleteOne({ _id: contextKey(account), kind: 'reservation-area', firstDay, lastDay });
+  const heading = area.name + ' · ' + fullPeriod(firstDay, lastDay);
+  if (!items.length) return heading + '\nNão encontrei reservas nesse período.';
+  return heading + '\n' + items.sort((a, b) => a.start - b.start).slice(0, 12).map(item => item.text).join('\n') +
+    (items.length > 12 ? '\nPara ver as demais, consulte um período menor.' : '');
+}
+
 async function findRentals(sender, areaId, firstDay, lastDay, name) {
   const account = await linkedAccount(sender);
   const area = await Area.findOne({ _id: objectId(areaId), owner: account.owner }).select('timeZone');
@@ -517,5 +560,5 @@ async function listVisits(sender, filter) {
 }
 
 module.exports = {
-  profile, createChallenge, revoke, link, listAreas, availability, availabilityContext, dayAvailability, shareAvailability, weekendAvailability, listOccupancies, findRentals, listVisits, visitDraft, updateVisitDraft, requireRenterPhone, pending, withdrawPending, propose, confirm
+  profile, createChallenge, revoke, link, listAreas, availability, availabilityContext, dayAvailability, shareAvailability, weekendAvailability, listOccupancies, reservationNames, findRentals, listVisits, visitDraft, updateVisitDraft, requireRenterPhone, pending, withdrawPending, propose, confirm
 };

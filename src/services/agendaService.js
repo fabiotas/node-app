@@ -61,17 +61,23 @@ async function hasConflict(area, range, session) {
   if (occupancy) return true;
 
   // Date-only bookings were stored at UTC midnight. Read them as civil dates in the area's zone.
-  const candidates = await Booking.find({
+  const candidates = await Booking.find(bookingCandidates(area, range, ACTIVE_STATUSES)).select('checkIn checkOut').session(session || null).lean();
+
+  return candidates.some(booking => bookingOverlaps(area, range, booking));
+}
+
+function bookingCandidates(area, range, statuses) {
+  return {
     area: area._id,
-    status: { $in: ACTIVE_STATUSES },
+    status: { $in: statuses },
     checkIn: { $lt: new Date(range.end.getTime() + 86400000) },
     checkOut: { $gt: new Date(range.start.getTime() - 86400000) }
-  }).select('checkIn checkOut').session(session || null).lean();
+  };
+}
 
-  return candidates.some(booking => {
-    const existing = bookingRange(booking.checkIn, booking.checkOut, area.timeZone);
-    return existing.start < range.end && existing.end > range.start;
-  });
+function bookingOverlaps(area, range, booking) {
+  const existing = bookingRange(booking.checkIn, booking.checkOut, area.timeZone);
+  return existing.start < range.end && existing.end > range.start;
 }
 
 async function assertNoVisitConflict(area, { start, end }, session, exclude) {
@@ -131,6 +137,6 @@ async function release(area, owner, entryId, session, version) {
 }
 
 module.exports = {
-  ACTIVE_STATUSES, agendaError, calendarRange, bookingRange, hasConflict, lockArea, withAreaLock,
+  ACTIVE_STATUSES, agendaError, calendarRange, bookingRange, bookingCandidates, bookingOverlaps, hasConflict, lockArea, withAreaLock,
   validateReason, occupy, release, assertNoVisitConflict, civilDate, localMidnight
 };
