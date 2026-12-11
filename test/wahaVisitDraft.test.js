@@ -117,4 +117,7 @@ test('looks up who reserved a shorthand date range without interpreting availabi
   const [first, last] = lookup.mock.calls[1].arguments.slice(2);
   assert.match(first, /^\d{4}-12-12$/);
   assert.equal(last, first.slice(0, 8) + '13');
+  assert.equal(await reply({ sender, id: 'reserved-month',
+    text: 'Me mostre os nomes das pessoas que reservaram em dezembro 2026' }), 'Camila');
+  assert.deepEqual(lookup.mock.calls[2].arguments, [sender, areaId, '2026-12-01', '2026-12-31']);
 });
