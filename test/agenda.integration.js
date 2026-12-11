@@ -228,6 +228,22 @@ test('agenda regressions through the signed webhook and authenticated API', asyn
         await page.goto('/bookings');
         await page.getByRole('button', { name: 'Reservas Recebidas (1)' }).click();
         await page.getByText('20/12/2032 · Dia inteiro', { exact: false }).waitFor();
+
+        await page.setViewportSize({ width: 320, height: 568 });
+        await page.goto('/');
+        const homeNav = page.getByRole('navigation', { name: 'Navegação principal' });
+        const bookingsLink = homeNav.getByRole('link', { name: 'Minhas Reservas' });
+        await bookingsLink.waitFor();
+        assert.ok(await bookingsLink.evaluate(element => element.getBoundingClientRect().right <= document.documentElement.clientWidth));
+
+        await page.goto('/profile');
+        await page.getByRole('heading', { name: 'Meu Perfil' }).waitFor();
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+        await page.getByRole('button', { name: 'Abrir menu' }).click();
+        const menu = page.getByRole('navigation', { name: 'Menu do proprietário' });
+        const logout = menu.getByRole('button', { name: 'Sair' });
+        await logout.scrollIntoViewIfNeeded();
+        assert.ok(await logout.evaluate(element => element.getBoundingClientRect().bottom <= window.innerHeight));
       } finally {
         await browser.close();
       }
