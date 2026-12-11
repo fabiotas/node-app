@@ -69,7 +69,7 @@ exports.getCalendarRentalsForMyAreas = async (req, res) => {
       { $unwind: '$managedArea' },
       { $match: { 'managedArea.owner': req.user._id } },
       { $sort: { createdAt: -1, _id: -1 } },
-      { $project: { areaName: '$managedArea.name', firstDay: 1, lastDay: 1, renterPhone: 1 } }
+      { $project: { areaName: '$managedArea.name', firstDay: 1, lastDay: 1, renterPhone: 1, createdAt: 1 } }
     ]);
     res.set('Cache-Control', 'private, no-store');
     res.json({ success: true, data });

@@ -146,7 +146,9 @@ test('agenda regressions through the signed webhook and authenticated API', asyn
   assert.equal((await deliver('E as reservas?')).text, monthLookup.text);
   assert.equal((await deliver('Quais datas estão alugadas?')).text, monthLookup.text);
   assert.equal((await deliver('No mês de dezembro')).text, monthLookup.text);
-  assert.equal((await get('/bookings/owner/calendar-rentals', owner))[0].renterPhone, '+5519987654321');
+  const [calendarRental] = await get('/bookings/owner/calendar-rentals', owner);
+  assert.equal(calendarRental.renterPhone, '+5519987654321');
+  assert.ok(Number.isFinite(Date.parse(calendarRental.createdAt)));
   assert.deepEqual(await get('/bookings/owner/calendar-rentals', other), []);
   const publicDate = await get('/areas/' + area.id + '/availability?firstDay=' + tomorrow + '&lastDay=' + tomorrow);
   assert.equal(publicDate.available, false);
