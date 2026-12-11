@@ -26,9 +26,10 @@ const date = value => /^\d{4}-\d{2}-\d{2}$/.test(value || '');
 
 function proposal(action) {
   const verb = action.operation === 'release' ? 'liberar' : 'ocupar';
+  const reason = { rental: 'locação', maintenance: 'manutenção', personal: 'uso particular' }[action.reason];
   const period = action.firstDay === action.lastDay ? action.firstDay : action.firstDay + ' a ' + action.lastDay;
-  return 'Confirma ' + verb + ' ' + action.areaName + ' em ' + period + ', dia inteiro?\n' +
-    'Responda CONFIRMAR ' + action.id + ' para aplicar. O pedido expira em 15 minutos.';
+  return 'Confirma ' + verb + ' ' + action.areaName + ' em ' + period + ', dia inteiro' + (reason ? ', motivo: ' + reason : '') + '?\n' +
+    'Responda OK ou CONFIRMAR ' + action.id + ' para aplicar. O pedido expira em 15 minutos.';
 }
 
 function ownedArea(areas, code, context) {
@@ -91,21 +92,23 @@ async function reply({ sender, id, text, audio = false }) {
       return handleVisit({ sender, id, intent: { action: 'visit-list' }, areas, contact });
     }
     if (command === 'areas' && args.length === 0) return list();
-    if ((command === 'confirmar' && (audio || args.length === 0)) ||
-        (command === 'sim' && args.length === 0)) {
+    const shortApproval = /^(?:ok|sim|confirmo|pode confirmar)$/.test(clean) && !contact.phone;
+    let actionId;
+    if (!audio && shortApproval) {
       const pending = await agenda.pending(sender);
-      if (pending?.operation === 'occupy' && pending.reason === 'rental') {
-        return 'Digite CONFIRMAR ' + pending.id + ' para registrar a locação.';
+      if (!pending) return 'Não há confirmação pendente. Se o pedido expirou, envie um novo.';
+      actionId = pending.id;
+    } else if (command === 'confirmar' || (audio && shortApproval)) {
+      if (audio || args.length === 0) {
+        const pending = await agenda.pending(sender);
+        return pending
+          ? 'Para aplicar a proposta, digite OK ou CONFIRMAR ' + pending.id + '.'
+          : 'Não há confirmação pendente. Se o pedido expirou, envie um novo.';
       }
-      if (pending?.operation === 'visit-create') {
-        return 'Digite CONFIRMAR ' + pending.id + ' para agendar a visita. Ela ainda não foi gravada.';
-      }
-      if (command === 'confirmar') {
-        return pending ? 'Digite: CONFIRMAR ' + pending.id : 'Não há confirmação pendente. Se o pedido expirou, envie um novo.';
-      }
+      if (args.length === 1) actionId = args[0];
     }
-    if (command === 'confirmar' && args.length === 1) {
-      const action = await agenda.confirm(sender, id, args[0]);
+    if (actionId) {
+      const action = await agenda.confirm(sender, id, actionId);
       const visitResult = {
         'visit-create': 'Visita agendada.', 'visit-reschedule': 'Visita reagendada.', 'visit-cancel': 'Visita cancelada.'
       }[action.operation];

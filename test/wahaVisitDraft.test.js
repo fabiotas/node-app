@@ -45,13 +45,14 @@ test('reminds the owner of the visit confirmation code without applying it', asy
   const apply = t.mock.method(agenda, 'confirm', async () => ({ operation: 'visit-create' }));
   const input = { sender: '+5519999991234', id: 'message' };
 
-  for (const message of [{ text: 'Confirmar' }, { text: 'Sim' }, { text: 'CONFIRMAR ' + id, audio: true }]) {
-    assert.match(await reply({ ...input, ...message }), new RegExp('Digite CONFIRMAR ' + id));
+  for (const message of [{ text: 'Confirmar' }, { text: 'Sim', audio: true }, { text: 'CONFIRMAR ' + id, audio: true }]) {
+    assert.match(await reply({ ...input, ...message }), /digite OK ou CONFIRMAR/i);
   }
   assert.equal(apply.mock.callCount(), 0);
-  assert.equal(await reply({ ...input, id: 'next', text: 'CONFIRMAR ' + id }), 'Visita agendada.');
+  assert.equal(await reply({ ...input, id: 'next', text: 'OK!' }), 'Visita agendada.');
   assert.equal(apply.mock.callCount(), 1);
+  assert.deepEqual(apply.mock.calls[0].arguments, [input.sender, 'next', id]);
 
   agenda.pending.mock.mockImplementation(async () => null);
-  assert.match(await reply({ ...input, text: 'Confirmar' }), /Não há confirmação pendente/);
+  assert.match(await reply({ ...input, text: 'OK' }), /Não há confirmação pendente/);
 });

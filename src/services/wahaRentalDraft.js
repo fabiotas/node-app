@@ -39,7 +39,7 @@ function summarize(action) {
   const end = fullDate(action.lastDay);
   const period = start === end ? start : start + ' a ' + end;
   return 'Confirma registrar a locação em ' + action.areaName + ' de ' + period +
-    ', por dia inteiro?\nContato de quem está alugando: ' + action.renterPhone + '\nDigite CONFIRMAR ' + action.id + ' para gravar. O pedido expira em 15 minutos.';
+    ', por dia inteiro?\nContato de quem está alugando: ' + action.renterPhone + '\nSe os dados estiverem corretos, digite OK ou CONFIRMAR ' + action.id + ' para gravar. O pedido expira em 15 minutos.';
 }
 
 async function update({ sender, id, areas, clean, draft, contact = {}, intent = {}, fresh = false }) {
