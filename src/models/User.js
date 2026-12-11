@@ -23,6 +23,10 @@ const userSchema = new mongoose.Schema({
     minlength: [6, 'Senha deve ter no minimo 6 caracteres'],
     select: false
   },
+  termsAcceptance: {
+    version: String,
+    acceptedAt: Date
+  },
   role: {
     type: String,
     enum: ['user', 'admin'],

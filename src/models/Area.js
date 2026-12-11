@@ -68,6 +68,13 @@ const areaSchema = new mongoose.Schema({
     trim: true,
     maxlength: [1000, 'Descricao deve ter no maximo 1000 caracteres']
   },
+  coordinates: {
+    type: new mongoose.Schema({
+      latitude: { type: Number, required: true, min: -90, max: 90 },
+      longitude: { type: Number, required: true, min: -180, max: 180 }
+    }, { _id: false }),
+    default: undefined
+  },
   address: {
     type: String,
     required: [true, 'Endereco e obrigatorio'],
@@ -192,6 +199,7 @@ areaSchema.methods.toJSON = function() {
     name: obj.name,
     description: obj.description,
     address: obj.address,
+    coordinates: obj.coordinates || null,
     bairro: obj.bairro !== undefined ? obj.bairro : null,
     nomeCidade: obj.nomeCidade !== undefined ? obj.nomeCidade : null,
     pricePerDay: obj.pricePerDay,
