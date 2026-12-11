@@ -12,28 +12,30 @@ const { validateSpecialPrice } = require('../middlewares/validators');
 // @access  Public
 exports.getAllAreas = async (req, res) => {
   try {
-    const { page = 1, limit = 10, search } = req.query;
-    
-    let query = {
-      active: true,
-      $or: [
-        { approvalStatus: 'approved' },
-        { approvalStatus: { $exists: false } }
-      ]
-    };
+    const { page: requestedPage = '1', limit: requestedLimit = '10', search = '' } = req.query;
+    if (typeof requestedPage !== 'string' || !/^\d{1,4}$/.test(requestedPage) ||
+        typeof requestedLimit !== 'string' || !/^\d{1,3}$/.test(requestedLimit) ||
+        typeof search !== 'string' || search.length > 100) {
+      return res.status(400).json({ success: false, message: 'Parâmetros de busca inválidos.' });
+    }
+    const page = Number(requestedPage);
+    const limit = Number(requestedLimit);
+    if (page < 1 || page > 1000 || limit < 1 || limit > 50) {
+      return res.status(400).json({ success: false, message: 'Página ou limite fora do intervalo permitido.' });
+    }
 
-    // Busca por texto
-    if (search) {
-      query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } },
-        { address: { $regex: search, $options: 'i' } }
-      ];
+    const query = { ...publicArea };
+    const term = search.trim();
+    if (term) {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      query.$and = [{ $or: ['name', 'description', 'address'].map(field => ({
+        [field]: { $regex: escaped, $options: 'i' }
+      })) }];
     }
 
     const areas = await Area.find(query)
       .populate('owner', 'name email')
-      .limit(limit * 1)
+      .limit(limit)
       .skip((page - 1) * limit)
       .sort({ createdAt: -1 });
 
@@ -688,7 +690,7 @@ exports.getAllAreasAdmin = async (req, res) => {
 
     const areas = await Area.find(query)
       .populate('owner', 'name email')
-      .limit(limit * 1)
+      .limit(limit)
       .skip((page - 1) * limit)
       .sort({ createdAt: -1 });
 
