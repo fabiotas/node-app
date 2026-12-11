@@ -1,28 +1,27 @@
-// Função auxiliar para popular guest (User ou Guest)
-const populateGuest = async (booking) => {
-  if (booking.guestModel === 'Guest') {
-    await booking.populate({
-      path: 'guest',
-      select: 'name phone cpf birthDate',
-      model: 'Guest'
-    });
-  } else {
-    await booking.populate({
-      path: 'guest',
-      select: 'name email',
-      model: 'User'
-    });
-  }
-};
+const Area = require('../models/Area');
 
-// Função auxiliar para popular múltiplos bookings
-const populateGuests = async (bookings) => {
-  for (let booking of bookings) {
-    await populateGuest(booking);
+async function populateGuest(booking) {
+  if (booking.guestModel !== 'Guest') {
+    await booking.populate({ path: 'guest', select: 'name email', model: 'User' });
+    return;
   }
-};
 
-module.exports = {
-  populateGuest,
-  populateGuests
-};
+  const area = await Area.findById(booking.area?._id || booking.area).select('owner').lean();
+  if (!area || !booking.guest) {
+    booking.guest = null;
+    return;
+  }
+
+  await booking.populate({
+    path: 'guest',
+    select: 'name phone cpf birthDate',
+    model: 'Guest',
+    match: { owner: area.owner }
+  });
+}
+
+async function populateGuests(bookings) {
+  for (const booking of bookings) await populateGuest(booking);
+}
+
+module.exports = { populateGuest, populateGuests };

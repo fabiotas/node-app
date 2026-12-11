@@ -140,6 +140,44 @@ test('agenda regressions through the signed webhook and authenticated API', asyn
   assert.equal(Buffer.from(free.file.data, 'base64').readUInt16BE(0), 0xffd8);
   assert.match((await deliver('FOTO ' + area.id.slice(-8) + ' ' + tomorrow)).text, /ocupação/);
 
+  await Area.create({
+    owner: other.id, name: 'Boa Vista pendente', description: 'Boa Vista', address: 'Endereço',
+    pricePerDay: 100, approvalStatus: 'pending'
+  });
+  assert.deepEqual((await get('/areas?search=Boa%20Vista')).map(item => item._id), [area.id]);
+  assert.deepEqual(await get('/areas?search=' + encodeURIComponent('.*')), []);
+  assert.equal((await realFetch(base + '/api/areas?limit=999')).status, 400);
+
+  const Guest = require('../src/models/Guest');
+  const Booking = require('../src/models/Booking');
+  const legacy = await Guest.create({ name: 'Hóspede anterior', phone: '+5519987654321' });
+  const old = await Booking.create({
+    area: area.id, guest: legacy.id, guestModel: 'Guest', checkIn: '2032-12-23',
+    checkOut: '2032-12-24', totalPrice: 100, guests: 1, status: 'confirmed'
+  });
+  assert.equal((await get('/bookings/' + old.id, owner)).guest, null);
+  const external = async (user, property, name) => {
+    const response = await realFetch(base + '/api/bookings/external', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + jwt.sign({ id: user.id }, process.env.JWT_SECRET),
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        areaId: property.id, checkIn: '2032-12-26', checkOut: '2032-12-27', guests: 1,
+        totalPrice: 100, guest: { name, phone: '+5519987654321', cpf: '11122233344' }
+      })
+    });
+    const payload = await response.json();
+    assert.equal(response.status, 201, payload.message);
+    return payload.data;
+  };
+  const bookingA = await external(owner, area, 'Contato A');
+  const bookingB = await external(other, foreign, 'Contato B');
+  assert.notEqual(bookingA.guest._id, bookingB.guest._id);
+  assert.equal((await get('/bookings/' + bookingA._id, owner)).guest.name, 'Contato A');
+  assert.equal((await get('/bookings/' + bookingB._id, other)).guest.name, 'Contato B');
+
   if (paired) {
     assert.match(await (await realFetch(base)).text(), /\/assets\/[^"']+\.js/);
     const headers = { Authorization: 'Bearer ' + jwt.sign({ id: owner.id }, process.env.JWT_SECRET) };
