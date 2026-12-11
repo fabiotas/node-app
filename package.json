@@ -4,6 +4,8 @@
   "description": "API RESTful para CRUD de usuarios com autenticacao",
   "main": "src/server.js",
   "scripts": {
+    "test": "node --test test/*.test.js",
+    "test:integration": "node --test test/agenda.integration.js",
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
     "create-admin": "node scripts/create-admin.js",
