@@ -15,7 +15,7 @@ A integração usa apenas o banco descartável, fixa a data no processo de teste
 ## Promoção para produção
 
 1. Valide as PRs em `codex/whatsapp-pilot` e promova pelas PRs protegidas para `main`.
-2. Após o build oficial do backend, **Promote tested ÁreaHub images** roda a regressão do par atual de imagens. Se somente o frontend mudou, execute esse mesmo workflow pelo botão **Run workflow**, com os SHAs completos de `main` dos dois repositórios.
+2. Após o build oficial do backend, **Promote tested ÁreaHub images** roda a regressão do par atual de imagens. Quando somente o frontend muda, o mesmo workflow procura automaticamente um novo par a cada 10 minutos, após a publicação das imagens oficiais. O agendamento pode atrasar no GitHub. Use **Run workflow** com os SHAs completos dos dois repositórios apenas para reexecutar manualmente.
 3. Confirme no resumo do job os digests testados. O workflow publica o marcador do par somente após a suíte passar. O timer da VPS instala os mesmos digests, valida a saúde e conserva o retorno para a configuração anterior se o deploy falhar.
 
 Para repetir a suíte completa localmente, informe `TEST_API_IMAGE` e `TEST_FRONTEND_IMAGE` usando referências por digest, a mesma `TEST_MONGODB_URI` e um diretório temporário vazio em `TEST_TRANSPORT_DIR`. Rode `bash scripts/test-stack.sh`. Para incluir a validação por navegador, instale Playwright 1.66.0 com Chromium e informe o caminho absoluto do pacote em `TEST_PLAYWRIGHT_PATH`.
