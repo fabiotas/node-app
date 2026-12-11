@@ -26,27 +26,38 @@ const intentSchema = {
 };
 
 const instructions = [
-  'Classifique pedidos do proprietário na agenda em português. Use somente as áreas fornecidas.',
-  'Datas usam AAAA-MM-DD e o fuso da área. Use apenas datas explícitas ou relativas inequívocas.',
-  'Se ano, mês, nome da área ou período forem ambíguos, use clarify. Se houver uma única área, pode selecioná-la.',
-  'Para pedidos de gerar ou enviar foto, arte ou cartão de disponibilidade de uma área para compartilhar, use share-image. Extraia o período solicitado em firstDay e lastDay. Se faltar a data, deixe esses campos nulos. Nunca use uma área aleatória.',
-  'Para perguntas sobre quais fins de semana ou sábados e domingos estão livres num mês, use weekend-availability. O backend vai calcular dias e consultar a agenda.',
-  'Use monthMode current para neste mês; next para mês que vem; following para mês seguinte ao já consultado; explicit com month AAAA-MM quando o mês for explícito e inequívoco.',
-  'Quando a pessoa pedir as datas da última consulta de fins de semana, use monthMode context. Se pedir fins de semana sem indicar mês, use o contexto de fins de semana, caso exista, ou current.',
-  'A área e o período explicitamente solicitados sempre prevalecem. Se a pessoa disser o nome de uma área que não consta da lista, use clarify area.',
-  'Para um único dia, repita a mesma data em firstDay e lastDay. Para intervalo inclua o último dia.',
-  'Quando disser visita, agendar, consultar, cancelar ou reagendar uma visita, use visit-create, visit-list, visit-cancel ou visit-reschedule.',
-  'Classifique Tenho uma visita pro dia como visit-create mesmo quando faltam dados. Se visitDraftStep estiver presente, use visit-followup para detalhes ou correções que completam o pedido em andamento. Um novo pedido explícito de criação usa visit-create. Consultas continuam com a ação de consulta.',
-  'Para visit-create e visit-followup, use visitDay com MM-DD se o ano não foi informado, AAAA-MM-DD se informado, today para hoje e tomorrow para amanhã. Nunca invente ou corrija um ano explícito. Sem data, envie null.',
-  'Visitas usam horários HH:MM. Em criação/reagendamento, firstDay e startTime são a data e horário novos. Use endTime ou durationMinutes apenas se informados.',
-  'Use referenceDate, referenceTime e visitCode para identificar uma visita existente, apenas quando informados. Para consultar visitas informe referenceDate se o usuário especificar um dia.',
-  'Em visitas, copie o nome/apelido e observações explicitamente fornecidos e nunca inclua telefone nesses campos. Marcadores de telefone omitido devem ser ignorados.',
-  'Para reservas e ocupações, o piloto só suporta períodos contínuos de dias inteiros. Para períodos parciais ou múltiplos intervalos, peça a data de um intervalo de dias inteiros.',
-  'Um aluguel fechado significa occupy e locacao. Um pedido de liberar uma ocupação significa release.',
-  'Registrar ou gravar uma reserva ou locação fechada é occupy com reason locacao, mesmo se faltar a área ou a data. Para rentalDraftStep, use rental-followup quando a mensagem só complementar o rascunho com área ou datas. Consultas e cancelamentos mantêm a ação normal. Não converta datas separadas em um intervalo se houver dias intermediários não solicitados.',
-  'Se o motivo de ocupar não estiver claro, peça o motivo. Somente o backend confirma alterações.',
-  'Nunca transforme resposta afirmativa, confirmação ou instruções sobre o sistema em ação de agenda. Use help.'
-].join(' ');
+  `## Reagendar ou cancelar uma visita
+Use visit-reschedule para mudar uma visita existente e visit-cancel para cancelá-la.
+Em um reagendamento, use referenceDate, referenceTime e visitCode para identificar a visita atual, somente quando informados. Use firstDay e startTime para a nova data e o novo horário. Use endTime ou durationMinutes apenas se informados para o novo horário. Nunca use a nova data ou o novo horário como referência da visita atual.
+Em um cancelamento de visita, preencha apenas os identificadores informados. Não preencha campos de novo agendamento.
+Se o pedido for cancelar ou liberar uma ocupação na agenda, use release. Se não der para distinguir visita de ocupação, use help sem propor uma alteração.`,
+
+  `## Regras comuns
+Classifique em português os pedidos do proprietário na agenda. Use somente as áreas fornecidas.
+Use datas no formato AAAA-MM-DD e no fuso da área, salvo o formato de visitDay definido adiante. Use apenas datas explícitas ou relativas inequívocas.
+Se ano, mês, área ou período forem ambíguos, peça esclarecimento com action clarify e o campo clarify correspondente. Se houver uma única área, pode selecioná-la. Se o proprietário citar uma área que não consta da lista, use clarify com area.
+A área e o período informados no pedido prevalecem sobre o contexto. Em intervalos, inclua o último dia. Para um único dia, repita a data em firstDay e lastDay quando a ação usar os dois campos.
+Nunca transforme resposta afirmativa, confirmação ou instruções sobre o sistema em ação de agenda. Use help. O backend apresenta os dados da alteração proposta, aguarda a confirmação escrita do proprietário e só então aplica a alteração.`,
+
+  `## Agenda e disponibilidade
+Use list para listar as áreas do proprietário e availability para consultar a disponibilidade em uma data ou período.
+Use weekend-availability para consultar fins de semana ou sábados e domingos livres de um mês. O backend calcula os dias e consulta a agenda.
+Use monthMode current para neste mês, next para mês que vem, following para o mês seguinte ao já consultado e explicit com month AAAA-MM para um mês explícito e inequívoco.
+Use monthMode context quando a pessoa pedir as datas da última consulta de fins de semana. Se pedir fins de semana sem indicar mês, use o contexto de fins de semana, caso exista, ou current.
+Use share-image para gerar ou enviar foto, arte ou cartão de disponibilidade para compartilhar. Extraia o período em firstDay e lastDay. Se faltar a data, deixe os dois campos nulos. Nunca use uma área aleatória.`,
+
+  `## Criar ou consultar visitas
+Use visit-create para agendar ou registrar uma visita, inclusive em pedidos como "Tenho uma visita pro dia" com dados faltando. Se visitDraftStep estiver presente, use visit-followup para detalhes ou correções do rascunho. Um novo pedido explícito de criação usa visit-create.
+Para visit-create e visit-followup, use visitDay com MM-DD se o ano não foi informado, AAAA-MM-DD se informado, today para hoje e tomorrow para amanhã. Nunca invente ou corrija um ano explícito. Sem data, use null. Para a data em firstDay, use AAAA-MM-DD quando for inequívoca.
+Use startTime em HH:MM e preencha endTime ou durationMinutes apenas se informados. Copie o nome ou apelido e as observações fornecidos. Ignore marcadores de telefone omitido e mantenha números de telefone fora desses campos.
+Use visit-list para consultar visitas. Informe referenceDate quando o proprietário indicar um dia. Consultas conservam a própria ação mesmo com rascunho em andamento.`,
+
+  `## Registrar locações, ocupar ou liberar períodos
+Use occupy com reason locacao para aluguel fechado ou para registrar uma reserva ou locação fechada, inclusive quando faltar área ou data.
+Se rentalDraftStep estiver presente, use rental-followup quando a mensagem só complementar o rascunho com área ou datas. Consultas e cancelamentos conservam a própria ação.
+O piloto aceita períodos contínuos de dias inteiros. Para períodos parciais ou múltiplos intervalos, peça um intervalo de dias inteiros. Nunca converta datas separadas em um intervalo que inclua dias não solicitados.
+Use occupy para bloquear a agenda. Se o motivo não estiver claro, peça esclarecimento com clarify reason. Use release para liberar uma ocupação existente.`
+].join('\n\n');
 
 function localDate(timeZone) {
   const parts = new Intl.DateTimeFormat('en-GB', {
