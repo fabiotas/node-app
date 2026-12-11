@@ -99,3 +99,22 @@ test('asks for a monthly filter and carries it into a follow-up month', async t 
   await send('multi-area', 'Nas duas');
   assert.deepEqual(lookup.mock.calls[6].arguments.slice(1), [[areaId, otherId], '2027-01-01', '2027-01-31', null]);
 });
+
+test('looks up who reserved a shorthand date range without interpreting availability', async t => {
+  const agenda = require('../src/services/whatsappAgendaService');
+  const limits = require('../src/services/usageLimits');
+  const { reply } = require('../src/services/wahaAgendaAdapter');
+  const areaId = '1234567890abcdef12345678';
+  t.mock.method(agenda, 'listAreas', async () => [{ id: areaId, name: 'Baiano 2', timeZone: 'America/Sao_Paulo' }]);
+  t.mock.method(agenda, 'visitDraft', async () => null);
+  t.mock.method(agenda, 'availabilityContext', async () => null);
+  t.mock.method(limits, 'whatsapp', async () => {});
+  const lookup = t.mock.method(agenda, 'reservationNames', async () => 'Camila');
+  const sender = '+5519999991234';
+  assert.equal(await reply({ sender, id: 'reserved', text: 'Quem reservou dia 12 a 13/12/2027?' }), 'Camila');
+  assert.deepEqual(lookup.mock.calls[0].arguments, [sender, areaId, '2027-12-12', '2027-12-13']);
+  assert.equal(await reply({ sender, id: 'reserved-more', text: 'Quem reservou dia 12 a 13/12?' }), 'Camila');
+  const [first, last] = lookup.mock.calls[1].arguments.slice(2);
+  assert.match(first, /^\d{4}-12-12$/);
+  assert.equal(last, first.slice(0, 8) + '13');
+});
