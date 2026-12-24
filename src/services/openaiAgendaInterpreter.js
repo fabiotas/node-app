@@ -21,7 +21,7 @@ const intentSchema = {
     referenceDate: { type: ['string', 'null'] },
     referenceTime: { type: ['string', 'null'] },
     visitCode: { type: ['string', 'null'] },
-    clarify: { type: ['string', 'null'], enum: ['area', 'date', 'reason', null] }
+    clarify: { type: ['string', 'null'], enum: ['area', 'date', 'reason', 'schedule-type', 'cancel-type', null] }
   },
   required: ['action', 'allMatches', 'areaCode', 'month', 'monthMode', 'visitDay', 'firstDay', 'lastDay', 'reason', 'clarify', 'startTime', 'endTime', 'durationMinutes', 'visitorName', 'visitNotes', 'referenceDate', 'referenceTime', 'visitCode']
 };
@@ -31,10 +31,10 @@ const instructions = [
 Use visit-reschedule para mudar uma visita existente e visit-cancel para cancelá-la.
 Em um reagendamento, use referenceDate, referenceTime e visitCode para identificar a visita atual, somente quando informados. Use firstDay e startTime para a nova data e o novo horário. Use endTime ou durationMinutes apenas se informados para o novo horário. Nunca use a nova data ou o novo horário como referência da visita atual.
 Em um cancelamento de visita, preencha apenas os identificadores informados, inclusive visitorName quando citar o visitante. Marque allMatches como true somente se pedir explicitamente para cancelar todas as visitas em uma data informada. Em outros casos use false. Não preencha campos de novo agendamento.
-Se o pedido for cancelar ou liberar uma ocupação na agenda, use release. Ao cancelar uma reserva, use reason locacao, visitorName para o nome informado e firstDay e lastDay apenas quando indicar data ou período para a busca. Um mês identifica o intervalo inclusivo completo. Se não der para distinguir visita de ocupação, use help sem propor uma alteração.`,
+Se o pedido for cancelar ou liberar uma ocupação na agenda, use release. Ao cancelar uma reserva, use reason locacao, visitorName para o nome informado e firstDay e lastDay apenas quando indicar data ou período para a busca. Um mês identifica o intervalo inclusivo completo. Se o proprietário quiser cancelar mas não disser se é uma visita ou uma reserva, use action clarify com clarify cancel-type.`,
 
   `## Regras comuns
-Classifique em português os pedidos do proprietário na agenda. Use somente as áreas fornecidas.
+Classifique em português os pedidos do proprietário na agenda. Use somente as áreas fornecidas. Se o pedido de agendamento não distinguir visita de reserva, use action clarify com clarify schedule-type. Use help quando não conseguir identificar uma intenção. Use list somente quando o proprietário pedir a lista de áreas.
 Use datas no formato AAAA-MM-DD e no fuso da área, salvo o formato de visitDay definido adiante. Use apenas datas explícitas ou relativas inequívocas.
 Se ano, mês, área ou período forem ambíguos, peça esclarecimento com action clarify e o campo clarify correspondente. Se houver uma única área, pode selecioná-la. Se o proprietário citar uma área que não consta da lista, use clarify com area.
 A área e o período informados no pedido prevalecem sobre o contexto. Em intervalos, inclua o último dia. Para um único dia, repita a data em firstDay e lastDay quando a ação usar os dois campos.

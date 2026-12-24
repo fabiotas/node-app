@@ -18,6 +18,44 @@ const help = [
   'Use o código exibido em ÁREAS. O último dia do intervalo é incluído.'
 ].join('\n');
 
+const options = [
+  'Posso consultar datas livres ou reservadas, agendar ou cancelar uma visita ou reserva.',
+  'Por exemplo: “Quais datas estão livres em janeiro?” ou “Quero agendar uma visita”.',
+  'O que você gostaria de fazer?'
+].join('\n');
+
+function explainOptions(intro = 'Não entendi bem o que você precisa.') {
+  return intro + '\n' + options;
+}
+
+const greeting = /^(?:oi|ola|opa|bom dia|boa tarde|boa noite)(?:[ ,]+tudo bem)?$/;
+const scheduleRequest = /^(?:(?:quero|preciso|gostaria de|pode) )?(?:marc[ae]r?|agend[ae]r?)\b/;
+const cancelRequest = /^(?:(?:quero|preciso|gostaria de|pode) )?cancel[ae]r?\b/;
+const agendaType = /\b(?:visitas?|reservas?|loca(?:cao|coes)|alugue(?:l|is)|bloqueios?|ocupaco(?:es|ao))\b/;
+const visitRequest = /^(?:(?:quero|preciso|gostaria de|pode) )?(?:marc[ae]r?|agend[ae]r?|registr[ae]r?) (?:uma |a )?visita\b/;
+const availabilityRequest = /^(?:(?:me )?(?:mostr[ae]|list[ae]|dig[ae]|veja|consult[ae])|(?:quero|posso) (?:ver|consultar)|qual|quais|tem|ha|quando|datas?|dias?)\b.*\b(?:livres?|disponive(?:l|is)|disponibilidade)\b/;
+const typeChoice = /^(?:(?:e|uma|a|de|da) )*(visita|reserva|locacao)[.!]?$/;
+
+function intentQuestion(operation) {
+  if (operation === 'availability') return 'Para qual dia ou mês você quer consultar as datas livres?';
+  return operation === 'cancel' ? 'Você quer cancelar uma visita ou uma reserva?'
+    : 'Você quer agendar uma visita ou uma reserva?';
+}
+
+function draftQuestion({ kind, step }) {
+  const rental = kind === 'rental';
+  const item = rental ? 'a reserva' : 'a visita';
+  const prompts = {
+    area: 'Em qual área será ' + item + '?',
+    day: 'Qual é a data da visita?',
+    dates: 'Qual é o dia ou período da reserva?',
+    time: 'Qual horário você prefere para a visita?',
+    name: rental ? 'Em nome de quem fica a reserva?' : 'Qual é o nome de quem vai visitar?',
+    phone: rental ? 'Qual é o celular do responsável pela reserva, com DDD?' : 'Qual é o celular de quem vai visitar, com DDD?'
+  };
+  return prompts[step] || explainOptions('Ainda falta um detalhe para concluir ' + item + '.');
+}
+
 const normalize = value => value.normalize('NFD').replace(/\p{Mark}/gu, '').toLowerCase();
 const areaCodePattern = /^[0-9a-f]{8}$/i;
 const dateFollowup = /^(?:me )?(?:fale|diga|mostre|liste|mande|envie) (?:as )?datas(?: (?:(?:dos|de) )?finais de semana(?: disponiveis)?)?$/;
@@ -42,7 +80,8 @@ function ownedArea(areas, code, context) {
     const matches = areas.filter(area => area.id.endsWith(key));
     return matches.length === 1 ? matches[0] : null;
   }
-  return areas.length === 1 ? areas[0] : areas.find(area => area.id === context?.areaId) || null;
+  if (areas.length === 1) return areas[0];
+  return context?.kind === 'clarification' ? null : areas.find(area => area.id === context?.areaId) || null;
 }
 
 async function lookupAvailability(run) {
@@ -156,6 +195,20 @@ async function naturalAvailability({ clean, context, sender, areas }) {
   return lookup(chooseArea ? areas : choices, ...monthPeriod(month), filter || inherited, chooseArea);
 }
 
+async function cancelRental({ sender, id, intent, areas, context, list }) {
+  const area = ownedArea(areas, intent.areaCode, context);
+  if (!area) return 'Em qual área está a reserva?\n' + list();
+  const first = date(intent.firstDay) ? intent.firstDay : null;
+  const last = date(intent.lastDay) ? intent.lastDay : first;
+  if (!first && !intent.visitorName) return 'Qual reserva você quer cancelar? Pode me dizer o nome ou a data.';
+  const matches = await agenda.findRentals(sender, area.id, first, last, intent.visitorName);
+  const active = matches.filter(entry => !entry.releasedAt);
+  if (!active.length) return matches.length === 1 ? 'Essa reserva já consta como cancelada.' : 'Não encontrei uma reserva ativa. Pode me informar o nome ou a data?';
+  if (active.length > 1) return 'Qual destas reservas você quer cancelar?\n' + active.slice(0, 12).map(entry =>
+    fullDate(entry.firstDay) + (entry.renterName ? ' · ' + entry.renterName : '')).join('\n');
+  return proposal(await agenda.propose(sender, id, { areaId: area.id, entryId: active[0].id, operation: 'release' }));
+}
+
 async function reply({ sender, id, text, audio = false }) {
   const [rawCommand, ...args] = text.trim().split(/\s+/);
   let command = normalize(rawCommand);
@@ -180,8 +233,8 @@ async function reply({ sender, id, text, audio = false }) {
     if (!audio) await limits.whatsapp(sender);
     const list = () => areas.map(area => area.name + ' · código ' + area.id.slice(-8)).join('\n');
     const askArea = () => 'Qual área você quer consultar? Envie o nome completo.\n' + list();
-    const contact = contactFrom(text);
-    const clean = normalize(contact.text.trim()).replace(/[?!.,]+$/, '').trim().replace(/\s+/g, ' ');
+    let contact = contactFrom(text);
+    let clean = normalize(contact.text.trim()).replace(/[?!.,]+$/, '').trim().replace(/\s+/g, ' ');
     const draft = await agenda.visitDraft(sender);
     const visitInput = { sender, id, areas, contact, clean, draft };
     const continuation = draft?.kind === 'rental'
@@ -246,8 +299,25 @@ async function reply({ sender, id, text, audio = false }) {
       return await lookupAvailability(() => agenda.shareAvailability(sender, area.id, args[1], args[2] || args[1]));
     }
     if (!['agenda', 'ocupar', 'liberar'].includes(command) || !areaCodePattern.test(args[0] || '') || !date(args[1])) {
-
+      if (greeting.test(clean)) return explainOptions('Olá! Como posso ajudar com a sua agenda?');
+      if (clean === 'ajuda' || clean === 'o que voce faz') return options;
+      if (clean === 'comandos') return help;
       const context = await agenda.availabilityContext(sender);
+      const previousArea = areas.find(area => area.id === context?.areaId);
+      const clarification = context?.clarification;
+      const choice = ['schedule', 'cancel'].includes(clarification?.operation) && typeChoice.exec(clean);
+      if (choice) {
+        const item = choice[1] === 'visita' ? 'visita' : 'reserva';
+        if (!await agenda.takeClarification(sender, clarification)) return intentQuestion(clarification.operation);
+        const verb = clarification.operation === 'cancel' ? 'Cancelar ' : 'Agendar ';
+        contact = contactFrom(verb + item + '. Pedido original: ' + clarification.request);
+        clean = normalize(contact.text).trim();
+        Object.assign(visitInput, { contact, clean });
+      } else if (!agendaType.test(clean) && (scheduleRequest.test(clean) || cancelRequest.test(clean))) {
+        const operation = cancelRequest.test(clean) ? 'cancel' : 'schedule';
+        await agenda.rememberClarification(sender, previousArea || areas[0], operation, contact.text);
+        return intentQuestion(operation);
+      }
       const selectedArea = areas.find(area => {
         const name = normalize(area.name);
         return clean === name || clean === 'na ' + name || clean === area.id.slice(-8);
@@ -276,8 +346,33 @@ async function reply({ sender, id, text, audio = false }) {
         }
         return lookupAvailability(() => agenda.reservationNames(sender, area.id, ...period));
       }
-      const monthly = await naturalAvailability({ clean, context, sender, areas });
+      const availabilityFollowup = clarification?.operation === 'availability' && reservationDateReply.test(clean);
+      const availabilityQuery = availabilityFollowup || availabilityRequest.test(clean);
+      if (availabilityFollowup && !await agenda.takeClarification(sender, clarification)) {
+        return intentQuestion('availability');
+      }
+      const availabilityText = availabilityFollowup ? 'datas livres ' + clarification.request + ' ' + clean : clean;
+      const monthly = await naturalAvailability({ clean: availabilityText, context, sender, areas });
       if (monthly) return monthly;
+      if (availabilityQuery) {
+        const namedArea = areas.find(area => availabilityText.includes(normalize(area.name)));
+        const area = namedArea || ownedArea(areas, null, context);
+        const period = reservationPeriod(availabilityText, (area || areas[0]).timeZone, context);
+        if (!period) {
+          await agenda.rememberClarification(sender, area || areas[0], 'availability', contact.text);
+          return intentQuestion('availability');
+        }
+        if (!area) return askArea();
+        const [first, last] = period;
+        if (first !== last) {
+          const filter = allFilter.test(availabilityText) ? 'all' : weekendFilter.test(availabilityText) ? 'weekends' : null;
+          return lookupAvailability(() => agenda.dayAvailability(sender, area.id, first, last, filter));
+        }
+        return lookupAvailability(async () => {
+          const result = await agenda.availability(sender, area.id, first, last, { remember: true });
+          return area.name + (result.available ? ' está livre em ' : ' já tem ocupação em ') + fullDate(first) + '.';
+        });
+      }
       const datesRequested = dateFollowup.test(clean);
       const monthRequested = monthFollowup.exec(clean);
       if (datesRequested || monthRequested) {
@@ -290,9 +385,49 @@ async function reply({ sender, id, text, audio = false }) {
         return await lookupAvailability(() => agenda.weekendAvailability(sender, area.id, { monthMode }, context));
       }
       const rentalRequest = rentals.isRentalRequest(clean);
-      if (rentalRequest && !ai.enabled()) return await rentals.update({ ...visitInput, fresh: true });
-      if (!ai.enabled() || ['ajuda', 'confirmar', 'sim', 'nao'].includes(command)) return help;
-      const previousArea = areas.find(area => area.id === context?.areaId);
+      const isCancelDetail = reservationDateReply.test(clean) ||
+        /^(?:d[aeo] )?\p{L}+(?:[ '-]\p{L}+){0,4}$/u.test(clean) &&
+        !/\b(?:oi|ola|sim|nao|ok|ajuda|quero|livres?|reservas?|visitas?|agenda|cancelar)\b/.test(clean);
+      const localCancel = async () => {
+        const continuing = ['cancel-visit', 'cancel-reservation'].includes(clarification?.operation) && isCancelDetail;
+        const visit = continuing ? clarification.operation === 'cancel-visit' : /\bvisitas?\b/.test(clean);
+        const area = areas.find(item => clean.includes(normalize(item.name))) || ownedArea(areas, null, context);
+        const period = reservationPeriod(clean, (area || areas[0]).timeZone, context);
+        const named = clean.match(/\b(?:da|do) ([\p{L}][\p{L}' -]*?)(?= (?:em|no dia|do dia|dia|as)\b|$)/u);
+        const name = continuing && !period ? clean.replace(/^d[aeo] /, '') : named?.[1];
+        const hasPeriod = period && (!visit || period[0] === period[1]);
+        if (!hasPeriod && !name) {
+          await agenda.rememberClarification(sender, area || areas[0], visit ? 'cancel-visit' : 'cancel-reservation', '');
+          return visit ? 'Qual visita você quer cancelar? Diga a data ou o nome de quem vai visitar.'
+            : 'Qual reserva você quer cancelar? Diga o nome ou a data da reserva.';
+        }
+        if (continuing && !await agenda.takeClarification(sender, clarification)) {
+          return 'Pode repetir o nome ou a data que você quer cancelar?';
+        }
+        const areaCode = area?.id.slice(-8);
+        if (visit) {
+          const { startTime } = visitDraft.visitFields(clean);
+          return handleVisit({ sender, id, areas, contact, intent: {
+            action: 'visit-cancel', areaCode, referenceDate: period?.[0], referenceTime: startTime, visitorName: name
+          } });
+        }
+        return cancelRental({ sender, id, areas, context, list, intent: {
+          areaCode, firstDay: period?.[0], lastDay: period?.[1], visitorName: name
+        } });
+      };
+      if (['cancel-visit', 'cancel-reservation'].includes(clarification?.operation) && isCancelDetail) return localCancel();
+      if (/^cancel[ae]r? (?:a |uma )?(?:visita|reserva|locacao)$/.test(clean) ||
+          (choice && clarification.operation === 'cancel')) return localCancel();
+      const fallback = () => {
+        if (rentalRequest) return rentals.update({ ...visitInput, fresh: true });
+        if (visitRequest.test(clean)) {
+          const visitDay = /\bamanha\b/.test(clean) ? 'tomorrow' : /\bhoje\b/.test(clean) ? 'today' : undefined;
+          return visitDraft.update({ ...visitInput, intent: { visitDay }, fresh: true });
+        }
+        if (cancelRequest.test(clean) && agendaType.test(clean)) return localCancel();
+        return draft ? draftQuestion(draft) : explainOptions();
+      };
+      if (!ai.enabled()) return fallback();
       const modelContext = previousArea ? {
         areaCode: previousArea.id.slice(-8), month: context.month, kind: context.kind
       } : null;
@@ -301,10 +436,15 @@ async function reply({ sender, id, text, audio = false }) {
         await limits.modelText();
         intent = await ai.interpret(contact.text, areas, modelContext, draft?.kind === 'rental' ? null : draft?.step, draft?.kind === 'rental' ? draft.step : null);
       } catch (error) {
-        if (error.status === 429) return error.message;
-        if (rentalRequest) return await rentals.update({ ...visitInput, fresh: true });
-        return 'Não consegui interpretar o pedido agora. Envie AJUDA para ver os comandos disponíveis.';
+        if (error.status === 429 && error.message) return explainOptions(error.message);
+        return fallback();
       }
+      if (intent.clarify === 'schedule-type' || intent.clarify === 'cancel-type') {
+        const operation = intent.clarify === 'schedule-type' ? 'schedule' : 'cancel';
+        await agenda.rememberClarification(sender, previousArea || areas[0], operation, contact.text);
+        return intentQuestion(operation);
+      }
+      if (intent.action === 'help' && draft) return draftQuestion(draft);
       if (rentalRequest || (intent.action === 'occupy' && intent.reason === 'locacao')) {
         return await rentals.update({ ...visitInput, intent, fresh: true });
       }
@@ -348,22 +488,12 @@ async function reply({ sender, id, text, audio = false }) {
       }
       if (intent.clarify === 'area') return 'Qual área você quer consultar ou alterar? Envie o nome completo.\n' + list();
       if (intent.action === 'release' && intent.reason === 'locacao') {
-        const area = ownedArea(areas, intent.areaCode, context);
-        if (!area) return 'Em qual área está a reserva?\n' + list();
-        const first = date(intent.firstDay) ? intent.firstDay : null;
-        const last = date(intent.lastDay) ? intent.lastDay : first;
-        if (!first && !intent.visitorName) return 'Qual reserva você quer cancelar? Pode me dizer o nome ou a data.';
-        const matches = await agenda.findRentals(sender, area.id, first, last, intent.visitorName);
-        const active = matches.filter(entry => !entry.releasedAt);
-        if (!active.length) return matches.length === 1 ? 'Essa reserva já consta como cancelada.' : 'Não encontrei uma reserva ativa. Pode me informar o nome ou a data?';
-        if (active.length > 1) return 'Qual destas reservas você quer cancelar?\n' + active.slice(0, 12).map(entry =>
-          fullDate(entry.firstDay) + (entry.renterName ? ' · ' + entry.renterName : '')).join('\n');
-        return proposal(await agenda.propose(sender, id, { areaId: area.id, entryId: active[0].id, operation: 'release' }));
+        return cancelRental({ sender, id, intent, areas, context, list });
       }
       if (intent.clarify === 'reason') return 'Qual é o motivo da ocupação: locação, manutenção ou uso particular? Reenvie o pedido completo.';
-      if (intent.clarify === 'date') return 'Qual é a data ou o período de dias inteiros? Reenvie o pedido com dia, mês e ano.';
+      if (intent.clarify === 'date') return 'Qual data ou período você tem em mente? Pode dizer um dia, um intervalo ou o nome do mês.';
       const mapped = { availability: 'agenda', occupy: 'ocupar', release: 'liberar' }[intent.action];
-      if (!['agenda', 'ocupar', 'liberar'].includes(mapped)) return help;
+      if (!['agenda', 'ocupar', 'liberar'].includes(mapped)) return explainOptions();
       if (!date(intent.firstDay) || !date(intent.lastDay)) return 'Envie a data completa do período que você quer consultar ou alterar.';
       command = mapped;
       const selected = ownedArea(areas, intent.areaCode);

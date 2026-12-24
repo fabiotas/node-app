@@ -109,7 +109,10 @@ test('agenda regressions through the signed webhook and authenticated API', asyn
   const code = result => result.text.match(/CONFIRMAR ([a-f0-9]{24})/)[1];
   assert.equal(await deliver('ÁREAS', '15550000002'), null);
   assert.match((await deliver('FOTO ' + foreign.id.slice(-8) + ' ' + day)).text, /Qual área/);
-  assert.match((await deliver('Tenho uma visita no dia 19/12/2032 às 14h')).text, /nome de quem vai visitar/);
+  assert.match((await deliver('Quais datas estão livres?')).text, /Para qual dia ou mês/);
+  assert.match((await deliver('Em dezembro de 2032')).text, /só os fins de semana ou todas as datas/);
+  assert.match((await deliver('Quero marcar 19/12/2032 às 14h')).text, /agendar uma visita ou uma reserva/);
+  assert.match((await deliver('Visita')).text, /nome de quem vai visitar/);
   assert.match((await deliver('Paula')).text, /celular/);
   assert.match((await deliver('sem telefone')).text, /celular/);
   const visit = code(await deliver('(19) 98765-4321'));
