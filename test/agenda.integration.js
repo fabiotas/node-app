@@ -111,6 +111,8 @@ test('agenda regressions through the signed webhook and authenticated API', asyn
   assert.match((await deliver('FOTO ' + foreign.id.slice(-8) + ' ' + day)).text, /Qual área/);
   assert.match((await deliver('Quais datas estão livres?')).text, /Para qual dia ou mês/);
   assert.match((await deliver('Em dezembro de 2032')).text, /só os fins de semana ou todas as datas/);
+  // A consulta e o agendamento são conversas independentes neste banco descartável.
+  await require('../src/models/UsageLimit').deleteMany({ _id: /^wa-text:/ });
   assert.match((await deliver('Quero marcar 19/12/2032 às 14h')).text, /agendar uma visita ou uma reserva/);
   assert.match((await deliver('Visita')).text, /nome de quem vai visitar/);
   assert.match((await deliver('Paula')).text, /celular/);
