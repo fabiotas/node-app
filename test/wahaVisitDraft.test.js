@@ -155,3 +155,50 @@ test('keeps the search period when switching from free dates to reservations', a
   assert.equal(await reply({ sender, id: 'period', text: 'No mês de dezembro de 2032' }), 'Camila');
   assert.deepEqual(lookup.mock.calls.at(-1).arguments, [sender, areaId, ...period]);
 });
+
+test('secretary clarifies the request and continues without a model call', async t => {
+  const agenda = require('../src/services/whatsappAgendaService');
+  const limits = require('../src/services/usageLimits');
+  const ai = require('../src/services/openaiAgendaInterpreter');
+  const { reply } = require('../src/services/wahaAgendaAdapter');
+  const areaId = '1234567890abcdef12345678';
+  let clarification;
+  let draft;
+  t.mock.method(agenda, 'listAreas', async () => [{ id: areaId, name: 'Boa Vista', timeZone }]);
+  t.mock.method(agenda, 'visitDraft', async () => draft);
+  t.mock.method(agenda, 'availabilityContext', async () => ({ areaId, kind: 'interval', clarification }));
+  t.mock.method(agenda, 'rememberClarification', async (_, area, operation, request) => {
+    clarification = { operation, request };
+  });
+  t.mock.method(agenda, 'takeClarification', async () => { clarification = null; return true; });
+  t.mock.method(agenda, 'updateVisitDraft', async (_, id, __, data) => (draft = { ...data, revision: id }));
+  t.mock.method(agenda, 'dayAvailability', async (_, area, first, last) => first + ' até ' + last);
+  const findRental = t.mock.method(agenda, 'findRentals', async () => [{ id: 'reservation-1' }]);
+  const propose = t.mock.method(agenda, 'propose', async () => ({
+    operation: 'release', reason: 'rental', renterName: 'Ana', areaName: 'Boa Vista', firstDay: '2099-12-12', lastDay: '2099-12-12'
+  }));
+  const confirm = t.mock.method(agenda, 'confirm', async () => { throw new Error('Sem confirmação explícita'); });
+  t.mock.method(limits, 'whatsapp', async () => {});
+  t.mock.method(ai, 'enabled', () => false);
+  const interpret = t.mock.method(ai, 'interpret', async () => { throw new Error('Sem serviço de IA'); });
+  const send = text => reply({ sender: '+5519999991234', id: text, text });
+
+  assert.match(await send('Olá'), /Olá!/);
+  assert.match(await send('Me dá uma mão'), /datas livres ou reservadas.*agendar ou cancelar/);
+  assert.match(await send('Quais datas estão livres?'), /Para qual dia ou mês/);
+  assert.equal(await send('Em fevereiro de 2096'), '2096-02-01 até 2096-02-29');
+  assert.match(await send('Quero marcar 10/12/2099 às 14h'), /uma visita ou uma reserva/);
+  assert.match(await send('Visita'), /Qual é o nome/);
+  assert.equal(draft.day, '2099-12-10');
+  assert.equal(draft.startTime, '14:00');
+  assert.match(await send('🙃'), /Qual é o nome/);
+  draft = null;
+  assert.match(await send('Quero cancelar'), /cancelar uma visita ou uma reserva/);
+  assert.match(await send('Reserva'), /Qual reserva você quer cancelar/);
+  assert.equal(propose.mock.callCount(), 0);
+  assert.match(await send('Da Ana'), /Confirma o cancelamento da reserva de Ana/);
+  assert.equal(findRental.mock.calls[0].arguments.at(-1), 'ana');
+  assert.equal(propose.mock.callCount(), 1);
+  assert.equal(confirm.mock.callCount(), 0);
+  assert.equal(interpret.mock.callCount(), 0);
+});

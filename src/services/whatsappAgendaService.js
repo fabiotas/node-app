@@ -198,7 +198,30 @@ async function availabilityContext(sender) {
   if (!context) return null;
   if (!await Area.exists({ _id: context.area, owner: account.owner })) return null;
   return { areaId: String(context.area), month: context.month, kind: context.kind,
-    firstDay: context.firstDay, lastDay: context.lastDay, areaIds: context.areaIds, filter: context.filter };
+    firstDay: context.firstDay, lastDay: context.lastDay, areaIds: context.areaIds, filter: context.filter,
+    clarification: context.clarification?.expiresAt > new Date() ? context.clarification : null };
+}
+
+async function rememberClarification(sender, area, operation, request) {
+  const account = await linkedAccount(sender);
+  const expiresAt = new Date(Date.now() + 15 * 60000);
+  await AvailabilityContext.findByIdAndUpdate(contextKey(account), {
+    $setOnInsert: { area: objectId(area.id), month: weekends.civilToday(area.timeZone).slice(0, 7), kind: 'clarification' },
+    $set: { clarification: { operation, request: request.slice(0, 1000), expiresAt } },
+    $max: { expiresAt }
+  }, { upsert: true, runValidators: true });
+  if (operation !== 'availability' && account.pendingAction) {
+    await Account.updateOne({ _id: account._id, pendingAction: account.pendingAction }, { $unset: { pendingAction: 1 } });
+  }
+}
+
+async function takeClarification(sender, clarification) {
+  const account = await linkedAccount(sender);
+  const result = await AvailabilityContext.updateOne({
+    _id: contextKey(account), 'clarification.operation': clarification.operation,
+    'clarification.request': clarification.request, 'clarification.expiresAt': { $eq: clarification.expiresAt, $gt: new Date() }
+  }, { $unset: { clarification: 1 } });
+  return result.modifiedCount === 1;
 }
 
 async function availability(sender, areaId, firstDay, lastDay, { remember = false } = {}) {
@@ -568,5 +591,5 @@ async function listVisits(sender, filter) {
 }
 
 module.exports = {
-  profile, createChallenge, revoke, link, listAreas, availability, availabilityContext, dayAvailability, shareAvailability, weekendAvailability, listOccupancies, reservationNames, rememberReservationDate, findRentals, listVisits, visitDraft, updateVisitDraft, requireRenterPhone, pending, withdrawPending, propose, confirm
+  profile, createChallenge, revoke, link, listAreas, availability, availabilityContext, rememberClarification, takeClarification, dayAvailability, shareAvailability, weekendAvailability, listOccupancies, reservationNames, rememberReservationDate, findRentals, listVisits, visitDraft, updateVisitDraft, requireRenterPhone, pending, withdrawPending, propose, confirm
 };
